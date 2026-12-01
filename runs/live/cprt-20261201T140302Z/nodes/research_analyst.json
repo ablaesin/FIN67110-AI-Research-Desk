@@ -1,0 +1,187 @@
+{
+  "input": {
+    "task": "Write the research section from supplied filing evidence.",
+    "context": {
+      "evidence": {
+        "sources": {
+          "latest_10k": {
+            "form": "10-K",
+            "accession": "0001193125-26-405731",
+            "filed": "2026-09-29",
+            "url": "https://www.sec.gov/Archives/edgar/data/900075/000119312526405731/cprt-20260731.htm"
+          },
+          "latest_10q": {
+            "accession": "0001193125-26-245578",
+            "filed": "2026-05-29",
+            "url": "https://www.sec.gov/Archives/edgar/data/900075/000119312526245578/cprt-20260430.htm"
+          },
+          "earnings_release": {
+            "accession": "0001193125-26-482831",
+            "filed": "2026-12-01",
+            "url": "https://www.sec.gov/Archives/edgar/data/900075/000119312526482831/cprt-ex99_1.htm"
+          },
+          "company_facts": "https://data.sec.gov/api/xbrl/companyfacts/CIK0000900075.json"
+        },
+        "business_and_mda_excerpt": "10-K 0000900075 FY false P7Y P3Y P3Y P3Y P7Y http://fasb.org/us-gaap/2025#PropertyPlantAndEquipmentNet http://fasb.org/us-gaap/2025#PropertyPlantAndEquipmentNet http://www.copart.com/20260731#OperatingAndFinanceLeaseLiabilityCurrent http://www.copart.com/20260731#OperatingAndFinanceLeaseLiabilityCurrent http://www.copart.com/20260731#OperatingAndFinanceLeaseLiabilityCurrent http://www.copart.com/20260731#OperatingAndFinanceLeaseLiabilityCurrent http://www.copart.com/20260731#OperatingAndFinanceLeaseLiabilityNoncurrent http://www.copart.com/20260731#OperatingAndFinanceLeaseLiabilityNoncurrent http://www.copart.com/20260731#OperatingAndFinanceLeaseLiabilityNoncurrent http://www.copart.com/20260731#OperatingAndFinanceLeaseLiabilityNoncurrent http://fasb.org/us-gaap/2025#RevenueFromContractWithCustomerIncludingAssessedTax http://fasb.org/us-gaap/2025#RevenueFromContractWithCustomerIncludingAssessedTax http://xbrl.sec.gov/country/2025#US http://fasb.org/srt/2025#ChiefExecutiveOfficerMember 0000900075 srt:MaximumMember us-gaap:BuildingAndBuildingImprovementsMember 2026-07-31 0000900075 us-gaap:NonUsMember cprt:InternationalSegmentMember us-gaap:ProductMember 2024-08-01 2025-07-31 0000900075 us-gaap:ServiceMember 2025-08-01 2026-07-31 0000900075 2026-01-31 0000900075 cprt:SeniorRevolvingCreditAgreementMember 2026-01-23 0000900075 us-gaap:ParentMember 2025-07-31 0000900075 us-gaap:EmployeeStockMember 2025-07-31 0000900075 us-gaap:OperatingSegmentsMember cprt:USMember country:US 2025-08-01 2026-07-31 0000900075 us-gaap:CommonStockMember 2023-08-01 2024-07-31 0000900075 us-gaap:RetainedEarningsMember 2023-08-01 2024-07-31 0000900075 us-gaap:SoftwareAndSoftwareDevelopmentCostsMember 2023-08-01 2024-07-31 0000900075 cprt:FacilityOperationsMember 2024-08-01 2025-07-31 0000900075 us-gaap:RetainedEarningsMember 2024-07-31 0000900075 us-gaap:TradeNamesMember 2026-07-31 0000900075 us-gaap:TradeNamesMember 2025-07-31 0000900075 cprt:USMember us-gaap:ProductMember country:US 2025-08-01 2026-07-31 0000900075 country:US 2025-08-01 2026-07-31 0000900075 2025-07-31 0000900075 cprt:StockRepurchaseProgram2011Member 2025-08-01 2026-07-31 0000900075 us-gaap:AccumulatedOtherComprehensiveIncomeMember 2026-07-31 0000900075 us-gaap:EmployeeStockOptionMember 2025-08-01 2026-07-31 0000900075 us-gaap:RetainedEarningsMember 2024-08-01 2025-07-31 0000900075 srt:MinimumMember us-gaap:SoftwareAndSoftwareDevelopmentCostsMember 2026-07-31 0000900075 country:US 2024-08-01 2025-07-31 0000900075 us-gaap:NonUsMember cprt:InternationalSegmentMember us-gaap:OperatingSegmentsMember 2024-07-31 0000900075 us-gaap:EmployeeStockMember 2025-08-01 2026-07-31 0000900075 us-gaap:OperatingSegmentsMember cprt:USMember country:US 2023-08-01 2024-07-31 0000900075 us-gaap:GeneralAndAdministrativeExpenseMember 2023-08-01 2024-07-31 0000900075 us-gaap:NoncontrollingInterestMember 2023-08-01 2024-07-31 0000900075 us-gaap:ParentMember 2026-07-31 0000900075 us-gaap:AdditionalPaidInCapitalMember 2025-08-01 2026-07-31 0000900075 us-gaap:OperatingSegmentsMember cprt:USMember country:US 2024-07-31 0000900075 us-gaap:EmployeeStockOptionMember 2024-08-01 2025-07-31 0000900075 us-gaap:ServiceMember 2024-08-01 2025-07-31 0000900075 cprt:USMember us-gaap:ServiceMember country:US 2024-08-01 2025-07-31 0000900075 us-gaap:EmployeeStockOptionMember 2025-08-01 2026-07-31 0000900075 cprt:ExercisePriceRangeThreeMember 2025-08-01 2026-07-31 0000900075 us-gaap:ServiceMember 2023-08-01 2024-07-31 0000900075 us-gaap:NonUsMember cprt:InternationalSegmentMember us-gaap:OperatingSegmentsMember 2025-08-01 2026-07-31 0000900075 cprt:SeniorRevolvingCreditAgreementMember 2026-07-31 0000900075 us-gaap:OperatingSegmentsMember cprt:USMember country:US 2026-07-31 0000900075 2023-08-01 2024-07-31 0000900075 cprt:ExercisePriceRangeOneMember 2026-07-31 0000900075 cprt:SeniorRevolvingCreditAgreementMember srt:MaximumMember 2025-08-01 2026-07-31 0000900075 us-gaap:BaseRateMember cprt:SeniorRevolvingCreditAgreementMember srt:M",
+        "latest_10q_excerpt": "10-Q Q3 false 0000900075 July 31 http://fasb.org/srt/2025#ChiefExecutiveOfficerMember 0000900075 us-gaap:RetainedEarningsMember 2025-10-31 0000900075 cprt:USMember us-gaap:ServiceMember country:US 2025-08-01 2026-04-30 0000900075 us-gaap:CommonStockMember 2025-10-31 0000900075 us-gaap:CommonStockMember 2026-02-01 2026-04-30 0000900075 us-gaap:AdditionalPaidInCapitalMember 2025-08-01 2025-10-31 0000900075 us-gaap:CommonStockMember 2025-02-01 2025-04-30 0000900075 us-gaap:ServiceMember 2025-08-01 2026-04-30 0000900075 us-gaap:EmployeeStockOptionMember 2024-08-01 2025-04-30 0000900075 cprt:StockRepurchaseProgram2011Member 2026-04-30 0000900075 us-gaap:NonUsMember cprt:InternationalSegmentMember us-gaap:OperatingSegmentsMember 2025-08-01 2026-04-30 0000900075 us-gaap:ProductMember 2025-02-01 2025-04-30 0000900075 us-gaap:RetainedEarningsMember 2025-08-01 2025-10-31 0000900075 cprt:SeniorRevolvingCreditAgreementMember 2026-01-23 2026-01-23 0000900075 us-gaap:RetainedEarningsMember 2024-07-31 0000900075 cprt:StockRepurchaseProgram2011Member 2011-09-22 2026-04-30 0000900075 cprt:SeniorRevolvingCreditAgreementMember 2026-01-23 0000900075 2025-08-01 2026-04-30 0000900075 us-gaap:CommonStockMember 2026-01-31 0000900075 us-gaap:AccumulatedOtherComprehensiveIncomeMember 2025-08-01 2025-10-31 0000900075 us-gaap:ProductMember 2026-02-01 2026-04-30 0000900075 cprt:StockRepurchaseProgram2011Member 2024-08-01 2025-04-30 0000900075 us-gaap:OperatingSegmentsMember cprt:USMember country:US 2025-08-01 2026-04-30 0000900075 us-gaap:NonUsMember cprt:InternationalSegmentMember us-gaap:OperatingSegmentsMember 2025-07-31 0000900075 us-gaap:RetainedEarningsMember 2025-01-31 0000900075 us-gaap:RetainedEarningsMember 2025-02-01 2025-04-30 0000900075 us-gaap:AccumulatedOtherComprehensiveIncomeMember 2024-11-01 2025-01-31 0000900075 us-gaap:CommonStockMember 2024-07-31 0000900075 us-gaap:AdditionalPaidInCapitalMember 2026-02-01 2026-04-30 0000900075 cprt:TimeAndMarketConditionBasedStockOptionsMember 2025-07-31 0000900075 us-gaap:CommonStockMember 2026-04-30 0000900075 cprt:YardOperationsMember 2024-08-01 2025-04-30 0000900075 us-gaap:ParentMember 2025-11-01 2026-01-31 0000900075 us-gaap:OperatingSegmentsMember cprt:USMember country:US 2026-02-01 2026-04-30 0000900075 cprt:TimeAndMarketConditionBasedStockOptionsMember 2026-04-30 0000900075 us-gaap:AccumulatedOtherComprehensiveIncomeMember 2026-01-31 0000900075 us-gaap:EmployeeStockOptionMember us-gaap:ValuationTechniqueOptionPricingModelMember 2025-08-01 2026-04-30 0000900075 us-gaap:RetainedEarningsMember 2025-07-31 0000900075 us-gaap:AccumulatedOtherComprehensiveIncomeMember 2026-04-30 0000900075 us-gaap:OperatingSegmentsMember cprt:USMember country:US 2025-07-31 0000900075 us-gaap:RetainedEarningsMember 2024-10-31 0000900075 us-gaap:CommonStockMember 2024-11-01 2025-01-31 0000900075 us-gaap:AdditionalPaidInCapitalMember 2024-10-31 0000900075 us-gaap:AccumulatedOtherComprehensiveIncomeMember 2024-10-31 0000900075 cprt:SeniorRevolvingCreditAgreementMember cprt:DailyRateMember srt:MaximumMember 2025-08-01 2026-04-30 0000900075 cprt:YardOperationsMember 2026-02-01 2026-04-30 0000900075 us-gaap:CommonStockMember 2025-11-01 2026-01-31 0000900075 us-gaap:EmployeeStockOptionMember 2024-08-01 2025-04-30 0000900075 cprt:PurpleWaveIncMember 2026-04-30 0000900075 2026-02-01 2026-04-30 0000900075 us-gaap:NoncontrollingInterestMember 2024-11-01 2025-01-31 0000900075 us-gaap:RetainedEarningsMember 2026-01-31 0000900075 2011-09-22 0000900075 us-gaap:AccumulatedOtherComprehensiveIncomeMember 2024-08-01 2024-10-31 0000900075 us-gaap:AdditionalPaidInCapitalMember 2024-11-01 2025-01-31 0000900075 us-gaap:NoncontrollingInterestMember 2024-07-31 0000900075 2024-08-01 2025-04-30 0000900075 us-gaap:NonUsMember cprt:InternationalSegmentMember us-gaap:OperatingSegmentsMember 2024-08-01 2025-04-30 0000900075 us-gaap:RetainedEarningsMember 2024-08-01 2024-10-31 0000900075 us-gaap:AdditionalPaidInCapitalMember 2026-04-30 0000900075 u",
+        "earnings_release_excerpt": "EX-99.1 2 cprt-ex99_1.htm EX-99.1 EX-99.1 Exhibit 99.1 Copart, Inc. For Immediate Release Copart Reports First Quarter Fiscal 2027 Financial Results Dallas, Texas December 1, 2026 \u2014 Copart, Inc. (NASDAQ: CPRT) today reported financial results for the quarter ended October 31, 2026. For the three months ended October 31, 2026, revenue, gross profit, and net income attributable to Copart, Inc. were $1.2 billion, $502.0 million, and $327.0 million, respectively. These represent an increase in revenue of $55.9 million, or 4.8%; a decrease in gross profit of $(35.0) million, or (6.5)%; and a decrease in net income attributable to Copart, Inc. of $(76.7) million, or (19.0)%, respectively, from the same period last year. Fully diluted earnings per share for the three months ended October 31, 2026 was $0.35 compared to $0.41 last year, a decrease of (14.6)%. On October 16, 2026, the Company completed their previously announced acquisition of the ACV. For the period from October 16, 2026 through October 31, 2026 ACV revenues, operating expenses, and general administrative expenses were $32 million, $21 million, and $12 million, respectively. Excluding the impact of acquisition and integration related costs of $17.3 million, non-GAAP operating income, non-GAAP net income attributable to Copart, Inc. and non-GAAP fully diluted earnings per share for the three months ended October 31, 2026 were $381.7 million, $344.3 million and $0.37, respectively. A reconciliation of non-GAAP financial measures to the most directly comparable financial measures computed in accordance with U.S. generally accepted accounting principles (GAAP) can be found in the tables attached to this press release. On Tuesday, December 1, 2026, at 8:00 a.m. Eastern Time (7:00 a.m. Central Time), Copart will conduct a conference call to discuss the results for the quarter. The call will be webcast live and can be accessed via hyperlink at www.copart.com/investorrelations. A replay of the call will be available through February 2027 by visiting www.copart.com/investorrelations. About Copart Copart, Inc., founded in 1982, is a global leader in online vehicle auctions. Copart\u2019s innovative technology and online auction platforms connect vehicle consignors to approximately 1 million members in over 185 countries. Copart offers a comprehensive suite of vehicle remarketing services to insurance companies, financial institutions, dealers, rental car companies, charities, fleet operators, and individuals, and offers vehicles via auction to dealers, dismantlers, rebuilders, exporters, and the general public. With operations at over 250 locations in 11 countries, Copart sold more than 4 million units in the last year. Copart currently operates in the United States (Copart.com), Canada (Copart.ca), the United Kingdom (Copart.co.uk), Brazil (Copart.com.br), the Republic of Ireland (Copart.ie), Germany (Copart.de), Finland (Copart.fi), the United Arab Emirates, Oman and Bahrain (Copartmea.com), and Spain (Copart.es). For more information, or to become a Member, visit Copart.com/register. Use of Non-GAAP Financial Measures Included in this release are certain non-GAAP financial measures, including non-GAAP net income per diluted share, which exclude the impact of certain acquisition-related transaction costs. These non-GAAP financial measures do not represent alternative financial measures under GAAP. In addition, these non-GAAP financial measures may be different from non-GAAP financial measures used by other companies. Furthermore, these non-GAAP financial measures do not reflect a comprehensive view of Copart\u2019s operations in accordance with GAAP and should only be read in conjunction with the corresponding GAAP financial measures. This information constitutes non-GAAP financial measures within the meaning of Regulation G adopted by the U.S. Securities and Exchange Commission. Accordingly, Copart has presented herein, and will present in other information it publishes that contains t",
+        "annual_numbers": {
+          "revenue": {
+            "label": "revenue",
+            "value": 4666209000,
+            "unit": "",
+            "tag": "RevenueFromContractWithCustomerIncludingAssessedTax",
+            "period_end": "2026-07-31",
+            "filed": "2026-09-29",
+            "accession": "0001193125-26-405731",
+            "form": "10-K"
+          },
+          "operating_income": {
+            "label": "operating_income",
+            "value": 1652590000,
+            "unit": "",
+            "tag": "OperatingIncomeLoss",
+            "period_end": "2026-07-31",
+            "filed": "2026-09-29",
+            "accession": "0001193125-26-405731",
+            "form": "10-K"
+          },
+          "net_income": {
+            "label": "net_income",
+            "value": 1484270000,
+            "unit": "",
+            "tag": "NetIncomeLoss",
+            "period_end": "2026-07-31",
+            "filed": "2026-09-29",
+            "accession": "0001193125-26-405731",
+            "form": "10-K"
+          },
+          "assets": {
+            "label": "assets",
+            "value": 10027810000,
+            "unit": "",
+            "tag": "Assets",
+            "period_end": "2026-07-31",
+            "filed": "2026-09-29",
+            "accession": "0001193125-26-405731",
+            "form": "10-K"
+          },
+          "liabilities": {
+            "label": "liabilities",
+            "value": 913930000,
+            "unit": "",
+            "tag": "Liabilities",
+            "period_end": "2026-07-31",
+            "filed": "2026-09-29",
+            "accession": "0001193125-26-405731",
+            "form": "10-K"
+          },
+          "equity": {
+            "label": "equity",
+            "value": 9097295000,
+            "unit": "",
+            "tag": "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+            "period_end": "2026-07-31",
+            "filed": "2026-09-29",
+            "accession": "0001193125-26-405731",
+            "form": "10-K"
+          },
+          "cash_from_operations": {
+            "label": "cash_from_operations",
+            "value": 1604492000,
+            "unit": "",
+            "tag": "NetCashProvidedByUsedInOperatingActivities",
+            "period_end": "2026-07-31",
+            "filed": "2026-09-29",
+            "accession": "0001193125-26-405731",
+            "form": "10-K"
+          },
+          "capital_expenditures": {
+            "label": "capital_expenditures",
+            "value": 337363000,
+            "unit": "",
+            "tag": "PaymentsToAcquirePropertyPlantAndEquipment",
+            "period_end": "2026-07-31",
+            "filed": "2026-09-29",
+            "accession": "0001193125-26-405731",
+            "form": "10-K"
+          },
+          "depreciation_and_amortization": {
+            "label": "depreciation_and_amortization",
+            "value": 229373000,
+            "unit": "",
+            "tag": "DepreciationDepletionAndAmortization",
+            "period_end": "2026-07-31",
+            "filed": "2026-09-29",
+            "accession": "0001193125-26-405731",
+            "form": "10-K"
+          },
+          "diluted_eps": {
+            "label": "diluted_eps",
+            "value": 1.55,
+            "unit": "",
+            "tag": "EarningsPerShareDiluted",
+            "period_end": "2026-07-31",
+            "filed": "2026-09-29",
+            "accession": "0001193125-26-405731",
+            "form": "10-K"
+          },
+          "diluted_weighted_average_shares": {
+            "label": "diluted_weighted_average_shares",
+            "value": 956860000,
+            "unit": "",
+            "tag": "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "period_end": "2026-07-31",
+            "filed": "2026-09-29",
+            "accession": "0001193125-26-405731",
+            "form": "10-K"
+          },
+          "current_assets": {
+            "label": "current_assets",
+            "value": 5568194000,
+            "unit": "",
+            "tag": "AssetsCurrent",
+            "period_end": "2026-07-31",
+            "filed": "2026-09-29",
+            "accession": "0001193125-26-405731",
+            "form": "10-K"
+          },
+          "current_liabilities": {
+            "label": "current_liabilities",
+            "value": 703741000,
+            "unit": "",
+            "tag": "LiabilitiesCurrent",
+            "period_end": "2026-07-31",
+            "filed": "2026-09-29",
+            "accession": "0001193125-26-405731",
+            "form": "10-K"
+          }
+        },
+        "ratios_calculated_in_code": {
+          "operating_margin": {
+            "formula": "operating_income / revenue",
+            "value": 0.354161
+          },
+          "net_margin": {
+            "formula": "net_income / revenue",
+            "value": 0.318089
+          },
+          "return_on_assets": {
+            "formula": "net_income / assets",
+            "value": 0.148015
+          },
+          "current_ratio": {
+            "formula": "current_assets / current_liabilities",
+            "value": 7.912277
+          },
+          "free_cash_flow": {
+            "formula": "cash_from_operations - capital_expenditures",
+            "value": 1267129000.0
+          }
+        }
+      }
+    },
+    "expected_output": "A sourced Markdown research section."
+  },
+  "output": "### Business Overview\n\nCopart, Inc., founded in 1982, operates as a global leader in online vehicle auctions and vehicle remarketing services. The company connects vehicle consignors\u2014such as insurance companies, financial institutions, dealers, rental car companies, charities, fleet operators, and individuals\u2014with approximately 1 million members in over 185 countries. Copart offers its inventory via auction to buyers including dealers, dismantlers, rebuilders, exporters, and the general public. Operating at over 250 locations across 11 countries (including the United States, Canada, the United Kingdom, Brazil, the Republic of Ireland, Germany, Finland, the United Arab Emirates, Oman, Bahrain, and Spain), the company sold more than 4 million units in the last year. \n\nFor the fiscal year ended July 31, 2026, Copart reported annual revenue of $4,666,209,000 (`RevenueFromContractWithCustomerIncludingAssessedTax`, source: 10-K accession `0001193125-26-405731`). \n\n### Revenue Sources & Competitors\n\nCopart generates its revenue primarily through vehicle remarketing services and online auctions, serving both insurance and non-insurance markets. Specific comparative market share data or direct competitor financial figures are not provided in the supplied filing evidence.\n\n### Recent Developments\n\nOn October 16, 2026, Copart completed its acquisition of ACV. For the period from October 16, 2026 through October 31, 2026, ACV contributed revenues, operating expenses, and general administrative expenses of $32 million, $21 million, and $12 million, respectively (source: Earnings Release accession `0001193125-26-482831`). \n\nFor the first quarter ended October 31, 2026, Copart reported revenue of $1.2 billion, representing an increase of $55.9 million or 4.8% compared to the same period last year. However, gross profit decreased by $(35.0) million (or (6.5)%) to $502.0 million, and net income attributable to Copart, Inc. decreased by $(76.7) million (or (19.0)%) to $327.0 million. Fully diluted earnings per share for the quarter was $0.35 compared to $0.41 last year, marking a (14.6)% decrease (source: Earnings Release accession `0001193125-26-482831`). Excluding acquisition and integration-related costs of $17.3 million, non-GAAP operating income, non-GAAP net income attributable to Copart, Inc., and non-GAAP fully diluted earnings per share were $381.7 million, $344.3 million, and $0.37, respectively (source: Earnings Release accession `0001193125-26-482831`).\n\n### Performance Factors & Scoring\n\n* **Revenue Growth:** Score: 4/5. \n  * *Relevant Financial Number:* $4,666,209,000 (Annual Revenue).\n  * *Filing Line/XBRL Tag:* `RevenueFromContractWithCustomerIncludingAssessedTax` (10-K accession `0001193125-26-405731`). Additionally, quarterly revenue grew by 4.8% year-over-year to $1.2 billion for the quarter ended October 31, 2026.\n  * *Explanation:* Copart demonstrates consistent top-line expansion supported by ongoing operations and recent acquisition contributions, though profitability measures experienced pressure in the most recent quarter.\n\n* **Business Performance:** Score: 4/5.\n  * *Relevant Financial Number:* $1,484,270,000 (Annual Net Income) and $1,604,492,000 (Net Cash Provided by Operating Activities).\n  * *Filing Line/XBRL Tag:* `NetIncomeLoss` and `NetCashProvidedByUsedInOperatingActivities` (10-K accession `0001193125-26-405731`).\n  * *Explanation:* The company maintains robust operational cash generation and healthy profit margins (net margin calculated at approximately 31.8%), despite near-term integration costs and gross profit contractions noted in Q1 FY2027.\n\n* **Competitive Position:** Score: 5/5.\n  * *Relevant Financial Number:* Greater than 4 million units sold across over 250 locations in 11 countries with approximately 1 million members in over 185 countries.\n  * *Filing Line/XBRL Tag:* Not provided (sourced from narrative business description in Earnings Release accession `0001193125-26-482831`).\n  * *Explanation:* Copart\u2019s long-standing industry presence, proprietary online auction technology, and extensive global network establish its prominent market position as a global leader in online vehicle auctions.\n\n### What Would Change the View\n\nA major shift in revenue trajectory, sustained compression or expansion in operating and net margins due to the ACV integration, or material changes in vehicle salvage volumes in subsequent filings could alter the overall assessment. Whether acquisition-related expense headwinds prove temporary or indicate longer-term cost structures will be critical to monitor.\n\nInsight: For the fiscal year ended July 31, 2026, Copart reported a total stockholders' equity including the portion attributable to noncontrolling interests of $9,097,295,000, which matters because it reflects the substantial cumulative book value supporting the company's asset base and capital structure prior to recent acquisition activities; filing line: `StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest` (XBRL tag: `StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest`, 10-K accession `0001193125-26-405731`)."
+}
