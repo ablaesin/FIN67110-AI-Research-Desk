@@ -130,7 +130,7 @@ def earnings_release(session: requests.Session, cik: str, filings: list[dict[str
 
 
 ANNUAL_TAGS: dict[str, tuple[str, ...]] = {
-    "revenue": ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"),
+    "revenue": ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet"),
     "operating_income": ("OperatingIncomeLoss",),
     "net_income": ("NetIncomeLoss", "ProfitLoss"),
     "assets": ("Assets",),
