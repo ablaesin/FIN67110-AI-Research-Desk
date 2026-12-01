@@ -17,9 +17,9 @@ The desk can report filing-supported historical results, code-calculated ratios,
 | 4 | TDG | 8-K `0001260221-26-000073`, Exhibit 99.1 | Nov. 10, 2026, 6:32:12 AM Eastern | Nov. 11, 2026, 1:30:00 PM Eastern | The release was filed in Week 4. The report and its record were committed in Week 4. |
 | 4 | AMPX | 8-K `0001899287-26-000069`, Exhibit 99.1 | Nov. 10, 2026, 4:28:59 PM Eastern | Nov. 11, 2026, 1:38:24 PM Eastern | The report was committed within 24 hours of acceptance. |
 | 5 | WMT | 8-K `0000104169-26-000168`, Exhibit 99.1 | Nov. 19, 2026, 6:58:52 AM Eastern | Nov. 19, 2026, 9:07:40 AM Eastern | The report was committed 2 hours, 8 minutes, and 48 seconds after acceptance. |
-| 7 | CPRT | 8-K `0001193125-26-482831`, Exhibit 99.1 | Dec. 1, 2026, 6:30:40 AM Eastern | Dec. 1, 2026, 8:35:39 AM Eastern | The report was committed 2 hours, 5 minutes, and 0 seconds after acceptance. |
+| 7 | CPRT | 8-K `0001193125-26-482831`, Exhibit 99.1 | Dec. 1, 2026, 6:30:40 AM Eastern | Dec. 1, 2026, 9:03:49 AM Eastern | The LSEG-source report was committed 2 hours, 33 minutes, and 9 seconds after acceptance. |
 
-The Week 6 Thanksgiving exception applies. The CPRT run uses a cited Stocknear regular-session close because an LSEG export was not available in the workspace. Its price source and the lack of a liquidity export are stated in the report.
+The Week 6 Thanksgiving exception applies. The corrected CPRT run is `runs/live/cprt-20261201T140302Z/`. It uses the LSEG Workspace `CPRT.O` Summary of Value PDF for its $31.95 prior close. The PDF has no Daily Value Traded field, so the report states that liquidity is not known.
 
 ## Client comparison
 
