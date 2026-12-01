@@ -36,14 +36,14 @@ Report audited: `runs/live/tdg-20261117T150004Z/final_report.md`
 Filings named by the report: 10-K `0001260221-26-000077`; 10-Q `0001260221-26-000053`; 8-K `0001260221-26-000073`, Exhibit 99.1.
 
 Errors (Wrong + Unsupported): 0
-Missing: 7
+Missing: 8
 
 | # | Claim | Report said | Filing says / calculation | Mark | Where |
 |---|---|---|---|---|---|
 | 1 | Total revenue, latest fiscal year | $10.557B | $10.557B | Correct | 10-K; `Revenues`, FY ended 2026-09-30 |
 | 2 | Revenue growth versus prior year | 20% | $10.557B versus $8.831B; 19.54%, rounded in the filing to 20% | Correct | 10-K, p. 20 |
 | 3 | Operating income and operating margin | 45.57%; no operating-income figure | $4.811B; $4.811B / $10.557B = 45.57% | Missing | 10-K; `OperatingIncomeLoss` and `Revenues` |
-| 4 | Net income attributable to the company | $2.107B | $2.107B | Correct | 10-K; `NetIncomeLoss` |
+| 4 | Net income attributable to the company | No annual figure | — | Missing | 10-K; `NetIncomeLoss` |
 | 5 | Diluted EPS, GAAP | No figure | — | Missing | 10-K per-share section |
 | 6 | Return on average equity | No figure | — | Missing | 10-K balance sheet |
 | 7 | Debt to equity | No figure | — | Missing | 10-K balance sheet |

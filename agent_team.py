@@ -148,7 +148,7 @@ def number_forms(value: Any) -> set[str]:
 
 def verifier_marks(report: str, evidence: dict[str, Any]) -> list[dict[str, str]]:
     marks: list[dict[str, str]] = []
-    labels = {"diluted_eps": ("diluted EPS", "diluted earnings per share"), "revenue": ("revenue",),
+    labels = {"diluted_eps": ("diluted EPS", "diluted earnings per share"), "revenue": ("revenue", "net sales"),
               "operating_income": ("operating income was", "operating income of"), "net_income": ("net income",)}
     lower = report.lower()
     for key, aliases in labels.items():
@@ -161,7 +161,17 @@ def verifier_marks(report: str, evidence: dict[str, Any]) -> list[dict[str, str]
             continue
         forms = number_forms(item["value"])
         positions = [match.start() for alias in aliases for match in re.finditer(re.escape(alias.lower()), lower)]
-        correct = any(form.lower() in lower[position:position + 220] for position in positions for form in forms)
+        claim_patterns = [
+            re.compile(re.escape(alias.lower()) + r"\s*(?:was|is|of|:|=|at|for)?\s*\$?\d[\d,]*(?:\.\d+)?")
+            for alias in aliases
+        ]
+        claimed_positions = [match.start() for pattern in claim_patterns for match in pattern.finditer(lower)]
+        # Do not treat a general mention, such as “future net income and cash flow,”
+        # as a stated financial claim. A numerical value must follow the claim label.
+        if not claimed_positions:
+            continue
+        windows = [lower[max(0, position - 80):position + 220] for position in claimed_positions]
+        correct = any(form.lower() in window for window in windows for form in forms)
         source = f"XBRL `{item['tag']}`, period {item['period_end']}"
         marks.append({"claim": aliases[0], "mark": "Correct" if correct else "Wrong", "correction": "" if correct else f"{item['value']} ({source})"})
     for stated, current, prior in re.findall(r"Revenue growth was ([0-9]+(?:\.[0-9]+)?)%, using revenue of \$([0-9,]+) and \$([0-9,]+)", report, re.I):

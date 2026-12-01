@@ -5,26 +5,29 @@ TDG — filings: 10-K 0001260221-26-000077; 10-Q 0001260221-26-000053; earnings 
 ## Code verifier marks
 | Claim | Mark | Correction and source |
 |---|---|---|
-| revenue | Wrong | 10557000000 (XBRL `Revenues`, period 2026-09-30) |
-| net income | Wrong | 2107000000 (XBRL `NetIncomeLoss`, period 2026-09-30) |
+| revenue | Correct | — |
 
 ## Model semantic marks
-| Claim | Status | Evidence |
-| :--- | :--- | :--- |
-| Net sales of $10,557,000,000 for fiscal year 2026 | Correct | `annual_numbers.revenue` |
-| 20% increase in net sales from prior year | Correct | 10-K, p. 20: "Fiscal 2026 net sales increased 20%... to $10,557 million from $8,831 million" |
-| Fourth-quarter EBITDA As Defined margin of 53.0% | Correct | `EX-99.1` (Earnings Release), Table 2 |
-| Organic expansion reached 14% in the fourth quarter | Correct | `EX-99.1` (Earnings Release), "Quarter-to-Date Results" |
-| $1.07 billion purchase of Prince & Izant on September 28, 2026 | Correct | `EX-99.1` (Earnings Release), "Acquisition Activity" |
-| Operating Margin: 45.57% | Correct | `ratios_calculated_in_code.operating_margin` |
-| Free Cash Flow: $1,913,000,000 | Correct | `ratios_calculated_in_code.free_cash_flow` |
-| Negative stockholders' equity of $10,000,000,000 | Correct | `annual_numbers.equity` |
-| Total liabilities of $37,921,000,000 | Correct | `annual_numbers.liabilities` |
-| Current ratio of 2.90 | Correct | `ratios_calculated_in_code.current_ratio` |
-| Issuance of $3.0 billion in 6.75% Senior Secured Notes maturing in 2035 | Correct | `EX-99.1` (Earnings Release), "Financing Activity" |
-| Repurchase of $1.8 billion of existing 6.75% Senior Secured Notes due 2028 | Correct | `EX-99.1` (Earnings Release), "Financing Activity" |
-| $943 million returned to shareholders in Q4 | Correct | `EX-99.1` (Earnings Release), "Share Repurchase Activity" |
-| Repurchase of 820,000 shares at average price of $1,150 | Correct | `EX-99.1` (Earnings Release), "Share Repurchase Activity" |
+| Claim / Figure | Reported Value | Source | Status | Correction / Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| Net sales (FY 2026) | $10,557,000,000 | `us-gaap:Revenues` (10-K) | Correct | Matches saved facts ($10,557 million). |
+| EBITDA As Defined margin (Q4) | 53.0% | `EX-99.1` | Correct | Matches Table 2 of earnings release. |
+| Organic growth (Q4) | 14% | `EX-99.1` | Correct | Matches earnings release text. |
+| Acquisition of Prince & Izant | $1.07 billion | `EX-99.1` | Correct | Matches earnings release text ("approximately $1.07 billion in cash"). |
+| Acquisition date (Prince & Izant) | September 28, 2026 | `EX-99.1` | Correct | Matches earnings release text. |
+| Stock price | $1,218.85 | LSEG Workspace TDG.N | Correct | Matches `saved_facts.price`. |
+| Operating Margin | 45.57% | `us-gaap:OperatingIncomeLoss` / `us-gaap:Revenues` | Correct | Calculation ($4,811M / $10,557M = 45.57%). |
+| Free Cash Flow | $1,913,000,000 | Calculated ($2,187M - $274M) | Correct | Matches `ratios_calculated_in_code.free_cash_flow`. |
+| Stockholders' equity | -$10,000,000,000 | `us-gaap:StockholdersEquity` (10-K) | Correct | Matches annual numbers equity (-$10,000 million). |
+| Total liabilities | $37,921,000,000 | `us-gaap:Liabilities` (10-K) | Correct | Matches annual numbers liabilities ($37,921 million). |
+| Current ratio | 2.90 | Calculated ($7,652M / $2,638M) | Correct | Matches calculated code ratio (2.90). |
+| Current assets | $7,652,000,000 | `us-gaap:AssetsCurrent` (10-K) | Correct | Matches annual numbers current assets. |
+| Current liabilities | $2,638,000,000 | `us-gaap:LiabilitiesCurrent` (10-K) | Correct | Matches annual numbers current liabilities. |
+| Senior Secured Notes refinancing | $3.0 billion, 6.75%, 2035 | `EX-99.1` | Correct | Matches earnings release text. |
+| Repurchase of existing notes | $1.8 billion, 6.75%, 2028 | `EX-99.1` | Correct | Matches earnings release text. |
+| Capital return (Q4 share repurchases) | $943 million | `EX-99.1` | Correct | Matches earnings release text. |
+| Shares repurchased (Q4) | 820,000 shares | `EX-99.1` | Correct | Matches earnings release text ("820 thousand shares"). |
+| Average price per share (Q4 repurchases) | $1,150 | `EX-99.1` | Correct | Matches earnings release text. |
 
 
 # Overview
@@ -71,7 +74,7 @@ parent liabilities and restrictions: not applicable
 Form 4 purchases, code P only: not applicable
 
 ## Filing facts
-after-tax earnings: $2,107,000,000; historic; 10-K 0001260221-26-000077; XBRL NetIncomeLoss, period 2026-09-30 [claim: annual_numbers.net_income]
+net income: $2,107,000,000; historic; 10-K 0001260221-26-000077; XBRL NetIncomeLoss, period 2026-09-30 [claim: annual_numbers.net_income]
 capital expenditures: $274,000,000; historic; 10-K 0001260221-26-000077; XBRL PaymentsToAcquirePropertyPlantAndEquipment, period 2026-09-30 [claim: annual_numbers.capital_expenditures]
 liabilities: $37,921,000,000; historic; 10-K 0001260221-26-000077; XBRL Liabilities, period 2026-09-30 [claim: annual_numbers.liabilities]
 cash from operations: $2,187,000,000; historic; 10-K 0001260221-26-000077; XBRL NetCashProvidedByUsedInOperatingActivities, period 2026-09-30 [claim: annual_numbers.cash_from_operations]
@@ -79,24 +82,23 @@ depreciation and amortization: $445,000,000; historic; 10-K 0001260221-26-000077
 diluted weighted-average shares: $57,600,000; historic; 10-K 0001260221-26-000077; XBRL WeightedAverageNumberOfDilutedSharesOutstanding, period 2026-09-30 [claim: annual_numbers.diluted_weighted_average_shares]
 
 ## Owner cash flow and value
-owner cash flow for the reported period: $2,278,000,000 = $2,107,000,000 + $445,000,000 - $274,000,000 [computed: annual_numbers.net_income + depreciation - annual_numbers.capital_expenditures]
+owner cash flow: not computed; the method requires after-tax operating income, and net income is not substituted for that measure.
 historical owner cash flow: not known
-low case: $395.49 per share; 0% growth; 10% required return; 0% terminal growth [method: low_return=10%]
-middle case: $601.59 per share; 3% growth for five years; 9% required return; 2% terminal growth [method: middle_return=9%]
-price against low case: 208.19%
+low case: not computed
+middle case: not computed
+price against low case: not computed
 price: $1218.85 on 2026-11-09; LSEG Workspace TDG.N regular-close export; last close before the Nov. 10, 2026 pre-market release [price]
 
 ## Liquidity
 median daily dollar volume: not known; purchase size: not determined; supply an official LSEG close-and-value-traded export with --market-file.
 
 ## Judgment
-Based on the supplied worksheet facts, the valuation models show a middle value of 601.59 and a low value of 395.49, which are both below the provided price of 1218.85. However, the facts are not enough to support the cheapness story because liquidity is not provided and the owner cash flow of 2,278,000,000.0 is not reconciled against the high price. 
-
-The next filing fact that would change the view is liquidity.
+Offline test: no model call. Filing facts do not support a judgment.
 
 ## Release view
-view: less than price; middle case $601.59 against price $1218.85; Form 10 information statement, Combined Statements of Cash Flows
-conviction: Medium; worksheet-method conviction rule.
+view: not computed; an annual owner-cash-flow value is not available.
+conviction: Low / no action; worksheet-method conviction rule.
 
 ## Not known
+- after-tax operating income
 - median daily dollar volume

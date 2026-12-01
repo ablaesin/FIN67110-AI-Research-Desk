@@ -8,5 +8,5 @@
 | 2026-11-17 | Add a filing-grounded worksheet and a refusal hook. | `skills/spinoff-worksheet/worksheet.py` calculates values; `worksheet_hook.py` refuses altered marked claims. | A view is not computed when required facts are absent. |
 | 2026-11-17 | Join the seeker, agent team, worksheet, and hooks in fixed code order. | `one_desk.py`; the diagram is in `lab08/desk-diagram.md`. | A model does not select or skip a workflow step. |
 | 2026-11-19 | Record WMT as the Week 5 live report. | 8-K `0000104169-26-000168` was accepted at 6:58:52 AM Eastern; the repository commit is 9:07:40 AM Eastern. | This is one live report, not evidence of investment performance. |
-| 2026-12-01 | Audit WMT and TDG using the course's eleven fixed claims. | `audits.md` records 0 errors; WMT has 6 missing claims and TDG has 7. | The fresh-clone test is still pending. |
+| 2026-12-01 | Audit WMT and TDG using the course's eleven fixed claims. | `audits.md` records 0 errors; WMT has 6 missing claims and TDG has 8. | The fresh-clone test is still pending. |
 | 2026-12-01 | Record CPRT as the Week 7 live report. | Item 2.02 8-K `0001193125-26-482831`, Exhibit 99.1, was accepted at 6:30:40 AM Eastern. Commit `138fe49` was made at 8:35:39 AM Eastern. | The supplied $31.95 close is from Stocknear, not LSEG. The worksheet has no liquidity export. |

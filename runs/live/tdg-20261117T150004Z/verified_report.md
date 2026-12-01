@@ -3,26 +3,29 @@ TDG — filings: 10-K 0001260221-26-000077; 10-Q 0001260221-26-000053; earnings 
 ## Code verifier marks
 | Claim | Mark | Correction and source |
 |---|---|---|
-| revenue | Wrong | 10557000000 (XBRL `Revenues`, period 2026-09-30) |
-| net income | Wrong | 2107000000 (XBRL `NetIncomeLoss`, period 2026-09-30) |
+| revenue | Correct | — |
 
 ## Model semantic marks
-| Claim | Status | Evidence |
-| :--- | :--- | :--- |
-| Net sales of $10,557,000,000 for fiscal year 2026 | Correct | `annual_numbers.revenue` |
-| 20% increase in net sales from prior year | Correct | 10-K, p. 20: "Fiscal 2026 net sales increased 20%... to $10,557 million from $8,831 million" |
-| Fourth-quarter EBITDA As Defined margin of 53.0% | Correct | `EX-99.1` (Earnings Release), Table 2 |
-| Organic expansion reached 14% in the fourth quarter | Correct | `EX-99.1` (Earnings Release), "Quarter-to-Date Results" |
-| $1.07 billion purchase of Prince & Izant on September 28, 2026 | Correct | `EX-99.1` (Earnings Release), "Acquisition Activity" |
-| Operating Margin: 45.57% | Correct | `ratios_calculated_in_code.operating_margin` |
-| Free Cash Flow: $1,913,000,000 | Correct | `ratios_calculated_in_code.free_cash_flow` |
-| Negative stockholders' equity of $10,000,000,000 | Correct | `annual_numbers.equity` |
-| Total liabilities of $37,921,000,000 | Correct | `annual_numbers.liabilities` |
-| Current ratio of 2.90 | Correct | `ratios_calculated_in_code.current_ratio` |
-| Issuance of $3.0 billion in 6.75% Senior Secured Notes maturing in 2035 | Correct | `EX-99.1` (Earnings Release), "Financing Activity" |
-| Repurchase of $1.8 billion of existing 6.75% Senior Secured Notes due 2028 | Correct | `EX-99.1` (Earnings Release), "Financing Activity" |
-| $943 million returned to shareholders in Q4 | Correct | `EX-99.1` (Earnings Release), "Share Repurchase Activity" |
-| Repurchase of 820,000 shares at average price of $1,150 | Correct | `EX-99.1` (Earnings Release), "Share Repurchase Activity" |
+| Claim / Figure | Reported Value | Source | Status | Correction / Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| Net sales (FY 2026) | $10,557,000,000 | `us-gaap:Revenues` (10-K) | Correct | Matches saved facts ($10,557 million). |
+| EBITDA As Defined margin (Q4) | 53.0% | `EX-99.1` | Correct | Matches Table 2 of earnings release. |
+| Organic growth (Q4) | 14% | `EX-99.1` | Correct | Matches earnings release text. |
+| Acquisition of Prince & Izant | $1.07 billion | `EX-99.1` | Correct | Matches earnings release text ("approximately $1.07 billion in cash"). |
+| Acquisition date (Prince & Izant) | September 28, 2026 | `EX-99.1` | Correct | Matches earnings release text. |
+| Stock price | $1,218.85 | LSEG Workspace TDG.N | Correct | Matches `saved_facts.price`. |
+| Operating Margin | 45.57% | `us-gaap:OperatingIncomeLoss` / `us-gaap:Revenues` | Correct | Calculation ($4,811M / $10,557M = 45.57%). |
+| Free Cash Flow | $1,913,000,000 | Calculated ($2,187M - $274M) | Correct | Matches `ratios_calculated_in_code.free_cash_flow`. |
+| Stockholders' equity | -$10,000,000,000 | `us-gaap:StockholdersEquity` (10-K) | Correct | Matches annual numbers equity (-$10,000 million). |
+| Total liabilities | $37,921,000,000 | `us-gaap:Liabilities` (10-K) | Correct | Matches annual numbers liabilities ($37,921 million). |
+| Current ratio | 2.90 | Calculated ($7,652M / $2,638M) | Correct | Matches calculated code ratio (2.90). |
+| Current assets | $7,652,000,000 | `us-gaap:AssetsCurrent` (10-K) | Correct | Matches annual numbers current assets. |
+| Current liabilities | $2,638,000,000 | `us-gaap:LiabilitiesCurrent` (10-K) | Correct | Matches annual numbers current liabilities. |
+| Senior Secured Notes refinancing | $3.0 billion, 6.75%, 2035 | `EX-99.1` | Correct | Matches earnings release text. |
+| Repurchase of existing notes | $1.8 billion, 6.75%, 2028 | `EX-99.1` | Correct | Matches earnings release text. |
+| Capital return (Q4 share repurchases) | $943 million | `EX-99.1` | Correct | Matches earnings release text. |
+| Shares repurchased (Q4) | 820,000 shares | `EX-99.1` | Correct | Matches earnings release text ("820 thousand shares"). |
+| Average price per share (Q4 repurchases) | $1,150 | `EX-99.1` | Correct | Matches earnings release text. |
 
 
 # Overview
