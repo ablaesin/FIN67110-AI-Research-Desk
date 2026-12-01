@@ -1,0 +1,11 @@
+# FIN 67110 AI Research Desk — decision log
+
+| Date | Decision | Reason and evidence | Limit or follow-up |
+|---|---|---|---|
+| 2026-11-03 | Use a fixed LangGraph order with a final verifier. | The roles, saved node outputs, evidence file, and verifier tests are in `agent_team.py` and `runs/cost-*`. | The verifier can only check claims that the saved evidence and rules cover. |
+| 2026-11-10 | Serve an absolute-return investor. | `lab06/worksheet-method.md` defines the worksheet method, $10,000 purchase-size rule, and conviction rule. | This does not make the output investment advice. |
+| 2026-11-10 | Keep unknown facts blank and do not impute factor inputs. | `skills/spinoff-seeker/SKILL.md` and `lab06/factor-check-plan.md`. | The factor model remains an unvalidated hypothesis. |
+| 2026-11-17 | Add a filing-grounded worksheet and a refusal hook. | `skills/spinoff-worksheet/worksheet.py` calculates values; `worksheet_hook.py` refuses altered marked claims. | A view is not computed when required facts are absent. |
+| 2026-11-17 | Join the seeker, agent team, worksheet, and hooks in fixed code order. | `one_desk.py`; the diagram is in `lab08/desk-diagram.md`. | A model does not select or skip a workflow step. |
+| 2026-11-19 | Record WMT as the Week 5 live report. | 8-K `0000104169-26-000168` was accepted at 6:58:52 AM Eastern; the repository commit is 9:07:40 AM Eastern. | This is one live report, not evidence of investment performance. |
+| 2026-12-01 | Audit WMT and TDG using the course's eleven fixed claims. | `audits.md` records 0 errors; WMT has 6 missing claims and TDG has 7. | The fresh-clone test and Week 7 live record are still pending. |
