@@ -84,6 +84,8 @@ steps → Research Analyst → Financial Analyst → Investment Advisor → Stra
 
 Code decides the order, inputs, storage, and that the Verifier runs. Each model role decides only its analysis from its assigned state. Each run saves evidence, node inputs and outputs, report, and verified report in its own timestamped folder.
 
+The Financial Analyst receives the earnings-release excerpt as well as annual XBRL evidence. The Manager keeps three filing-supported `Insight:` lines, one per analyst role, only when they do not repeat the earnings-release first paragraph. It also requires a numeric recommendation trigger. The verifier re-checks a stated P/E when an earnings-release diluted-EPS line is available.
+
 ## Lab 06 — Spinoff seeker
 
 The Lab 06 skill is in `skills/spinoff-seeker/`. The project records for the worksheet, model

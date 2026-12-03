@@ -65,8 +65,17 @@ def get_text(session: requests.Session, url: str) -> str:
 
 def plain_text(markup: str) -> str:
     markup = re.sub(r"<script.*?</script>|<style.*?</style>", " ", markup, flags=re.I | re.S)
+    markup = re.sub(r"</(?:p|div|li|tr|h[1-6])\s*>", "\n\n", markup, flags=re.I)
+    markup = re.sub(r"<br\s*/?>", "\n", markup, flags=re.I)
     text = re.sub(r"<[^>]+>", " ", markup)
-    return re.sub(r"\s+", " ", html.unescape(text)).strip()
+    text = re.sub(r"[^\S\n]+", " ", html.unescape(text))
+    return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", text).strip()
+
+
+def first_substantive_paragraph(text: str) -> str:
+    """Return the first readable release paragraph, avoiding short exhibit labels."""
+    paragraphs = [paragraph.strip() for paragraph in re.split(r"\n\s*\n", text) if paragraph.strip()]
+    return next((paragraph for paragraph in paragraphs if len(paragraph) >= 120), paragraphs[0] if paragraphs else "")
 
 
 def resolve_ticker(session: requests.Session, ticker: str) -> tuple[str, str]:
@@ -143,6 +152,9 @@ ANNUAL_TAGS: dict[str, tuple[str, ...]] = {
     "diluted_weighted_average_shares": ("WeightedAverageNumberOfDilutedSharesOutstanding",),
     "current_assets": ("AssetsCurrent",),
     "current_liabilities": ("LiabilitiesCurrent",),
+    # Keep current and non-current debt separate for a traceable debt/equity ratio.
+    "current_debt": ("LongTermDebtCurrent", "LongTermDebtAndFinanceLeaseObligationsCurrent", "ShortTermBorrowings"),
+    "long_term_debt": ("LongTermDebtNoncurrent", "LongTermDebtAndFinanceLeaseObligationsNoncurrent"),
 }
 
 
@@ -197,6 +209,29 @@ def annual_numbers(facts: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return results
 
 
+def prior_annual_record(facts: dict[str, Any], label: str, tags: tuple[str, ...]) -> dict[str, Any] | None:
+    """Return the annual fact immediately before the selected current annual fact."""
+    current = pick_annual_fact(facts, tags)
+    if not current:
+        return None
+    candidates = []
+    for tag in tags:
+        for fact in fact_units(facts, tag):
+            if fact.get("form") in {"10-K", "10-12B", "10-12B/A", "10"} and fact.get("fp") == "FY" and fact.get("end", "") < current.get("end", ""):
+                candidates.append({**fact, "tag": tag})
+    if not candidates:
+        return None
+    fact = sorted(candidates, key=lambda item: (item.get("end", ""), item.get("filed", "")), reverse=True)[0]
+    return {"label": label, "value": fact["val"], "unit": fact.get("unit", ""), "tag": fact["tag"],
+            "period_end": fact.get("end"), "filed": fact.get("filed"), "accession": fact.get("accn"), "form": fact.get("form")}
+
+
+def add_prior_year_equity(facts: dict[str, Any], numbers: dict[str, dict[str, Any]]) -> None:
+    record = prior_annual_record(facts, "prior-year equity", ANNUAL_TAGS["equity"])
+    if record:
+        numbers["prior_year_equity"] = record
+
+
 def divide(numerator: float, denominator: float) -> float | None:
     return round(numerator / denominator, 6) if denominator else None
 
@@ -207,10 +242,26 @@ def calculated_ratios(numbers: dict[str, dict[str, Any]]) -> dict[str, dict[str,
         "operating_margin": ("operating_income / revenue", divide(value.get("operating_income", 0), value.get("revenue", 0))),
         "net_margin": ("net_income / revenue", divide(value.get("net_income", 0), value.get("revenue", 0))),
         "return_on_assets": ("net_income / assets", divide(value.get("net_income", 0), value.get("assets", 0))),
+        "return_on_average_equity": ("net_income / average(equity, prior_year_equity)", divide(value.get("net_income", 0), (value.get("equity", 0) + value.get("prior_year_equity", 0)) / 2)),
+        "debt_to_equity": ("(current_debt + long_term_debt) / equity", divide(value.get("current_debt", 0) + value.get("long_term_debt", 0), value.get("equity", 0))),
         "current_ratio": ("current_assets / current_liabilities", divide(value.get("current_assets", 0), value.get("current_liabilities", 0))),
         "free_cash_flow": ("cash_from_operations - capital_expenditures", value.get("cash_from_operations", 0) - value.get("capital_expenditures", 0)),
     }
     return {name: {"formula": formula, "value": ratio} for name, (formula, ratio) in formulas.items() if ratio is not None}
+
+
+def business_and_mda_excerpt(ten_k_text: str, limit: int = 40_000) -> str:
+    """Start at narrative 10-K sections, not inline-XBRL header metadata."""
+    business = re.search(r"\bITEM\s+1\.?\s+BUSINESS\b", ten_k_text, re.I)
+    mda = re.search(r"\bITEM\s+7\.?\s+MANAGEMENT.{0,140}DISCUSSION", ten_k_text, re.I)
+    starts = [match.start() for match in (business, mda) if match]
+    return ten_k_text[min(starts) if starts else 0:(min(starts) if starts else 0) + limit]
+
+
+def release_diluted_eps(release_text: str) -> float | None:
+    """Extract a plainly labelled diluted per-share amount when the release states one."""
+    matches = re.findall(r"\$([0-9]+(?:\.[0-9]{1,2})?)\s+per diluted share", release_text, re.I)
+    return max(map(float, matches)) if matches else None
 
 
 def annual_revenue_history(facts: dict[str, Any]) -> list[dict[str, Any]]:
@@ -325,8 +376,16 @@ def main() -> None:
     print("Step 4/7: retrieve XBRL facts")
     facts = get_json(session, f"{SEC_DATA}/api/xbrl/companyfacts/CIK{cik}.json")
     numbers = annual_numbers(facts)
+    add_prior_year_equity(facts, numbers)
     print("Step 5/7: calculate ratios in code")
     ratios = calculated_ratios(numbers)
+    diluted_eps = float(numbers.get("diluted_eps", {}).get("value", 0))
+    if diluted_eps > 0:
+        ratios["trailing_price_to_earnings"] = {
+            "formula": "supplied_price / diluted_eps",
+            "value": round(args.price / diluted_eps, 6),
+            "price_date": args.price_date,
+        }
     revenue_history = annual_revenue_history(facts)
     print("Step 6/7: find latest earnings release")
     release, release_text, release_url = earnings_release(session, cik, filings)
@@ -357,8 +416,10 @@ def main() -> None:
         "price": {"value": args.price, "date": args.price_date, "source": args.price_source,
                   "definition": "last close before the earnings release"},
         "release_date": release.get("filingDate"),
+        "earnings_release_diluted_eps": release_diluted_eps(release_text),
+        "earnings_release_first_paragraph": first_substantive_paragraph(release_text),
         "peers": peer_summary,
-        "business_and_mda_excerpt": ten_k_text[:40000],
+        "business_and_mda_excerpt": business_and_mda_excerpt(ten_k_text),
         "latest_10q_excerpt": ten_q_text[:12000],
         "earnings_release_excerpt": release_text[:24000],
     }
@@ -374,7 +435,7 @@ def main() -> None:
         "ticker": ticker,
         "company": name,
         "sources": sources,
-        "business_and_mda_excerpt": ten_k_text[:12000],
+        "business_and_mda_excerpt": business_and_mda_excerpt(ten_k_text, 12_000),
         "earnings_release_excerpt": release_text[:9000],
     }
     financial_context = {
@@ -385,6 +446,7 @@ def main() -> None:
         "revenue_history": revenue_history,
         "price": evidence["price"],
         "peers": peer_summary,
+        "earnings_release_excerpt": release_text[:9_000],
     }
     if args.fallback:
         print("Fallback report")

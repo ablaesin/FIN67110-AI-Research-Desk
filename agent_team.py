@@ -49,6 +49,34 @@ def role_text(name: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def required_insight(role: str, evidence: dict[str, Any]) -> str:
+    """Create a filing-grounded fallback insight; never substitute an invented claim."""
+    numbers = evidence.get("annual_numbers", {})
+    if role == "research_analyst":
+        history = evidence.get("revenue_history", [])
+        if len(history) >= 2 and float(history[1].get("val", 0)):
+            growth = (float(history[0]["val"]) / float(history[1]["val"]) - 1) * 100
+            return f"Insight: Annual revenue grew {growth:.2f}% from {history[1]['end']} to {history[0]['end']} (XBRL `{history[0]['tag']}`)."
+    if role == "financial_analyst":
+        fcf = evidence.get("ratios_calculated_in_code", {}).get("free_cash_flow", {}).get("value")
+        net_income = numbers.get("net_income", {}).get("value")
+        if fcf is not None and net_income:
+            return f"Insight: Free cash flow was {float(fcf) / float(net_income) * 100:.2f}% of net income, using XBRL `NetCashProvidedByUsedInOperatingActivities`, `PaymentsToAcquirePropertyPlantAndEquipment`, and `NetIncomeLoss`."
+    pe = evidence.get("ratios_calculated_in_code", {}).get("trailing_price_to_earnings", {}).get("value")
+    if pe is not None:
+        return f"Insight: Trailing P/E was {float(pe):.2f}x, calculated as the supplied price divided by XBRL `EarningsPerShareDiluted`; peer P/E comparison is not provided."
+    return "Insight: No additional filing-grounded insight is available."
+
+
+def ensure_substantive_insight(output: str, role: str, evidence: dict[str, Any]) -> str:
+    insight = required_insight(role, evidence)
+    if re.search(r"(?mi)^Insight:\s*(?:not provided|no additional filing-grounded insight is available)\s*$", output):
+        return re.sub(r"(?mi)^Insight:\s*(?:not provided|no additional filing-grounded insight is available)\s*$", insight, output)
+    if not re.search(r"(?mi)^Insight:\s*.+$", output):
+        return output.rstrip() + "\n\n" + insight
+    return output
+
+
 def node_steps(state: TeamState) -> dict[str, Any]:
     print("steps")
     run_dir = Path(state["run_dir"])
@@ -71,14 +99,18 @@ def call_node(name: str, output_key: str, task: str, context_keys: list[str], ex
             else:
                 context["evidence"] = {"sources": evidence["sources"], "annual_numbers": evidence["annual_numbers"],
                                        "ratios_calculated_in_code": evidence["ratios_calculated_in_code"], "revenue_history": evidence["revenue_history"],
-                                       "price": evidence["price"], "peers": evidence["peers"]}
+                                       "price": evidence["price"], "peers": evidence["peers"],
+                                       "earnings_release_excerpt": evidence["earnings_release_excerpt"][:4_000]}
         elif name == "investment_advisor":
             context["price"] = state["evidence"]["price"]
             context["peer_comparison"] = state["evidence"]["peers"]
         elif name == "strategy_manager":
             context["sources"] = state["evidence"]["sources"]
+            context["earnings_release_first_paragraph"] = state["evidence"].get("earnings_release_first_paragraph", "")
         payload = {"task": task, "context": context, "expected_output": expected}
         output = desk.model_call(genai.Client(api_key=__import__("os").environ["API_KEY"]), name.replace("_", " ").title(), task, context, expected, role_text(name))
+        if name in {"research_analyst", "financial_analyst", "investment_advisor"}:
+            output = ensure_substantive_insight(output, name, state["evidence"])
         if output_key == "report":
             sources = state["evidence"]["sources"]
             output = (f"{state['ticker']} — filings: {sources['latest_10k'].get('form', '10-K')} {sources['latest_10k']['accession']}; "
@@ -95,14 +127,26 @@ def missing_sections(report: str) -> list[str]:
     return [section for section in SECTION_NAMES if section.lower() not in lower]
 
 
+def manager_requirements_missing(report: str) -> list[str]:
+    """Requirements the Strategy Manager must repair once before verification."""
+    missing = missing_sections(report)
+    insights = [item.strip().lower() for item in re.findall(r"(?mi)^Insight:\s*(.+)$", report)]
+    if len({item for item in insights if item not in {"not provided", "no additional filing-grounded insight is available"}}) < 3:
+        missing.append("three Insight lines")
+    if not re.search(r"(?i)(buy|hold|sell).{0,240}(?:if|when|below|above|trigger|margin|free cash flow|p/e)", report):
+        missing.append("recommendation valuation trigger")
+    return missing
+
+
 def node_manager(state: TeamState) -> dict[str, Any]:
     """Compile once, then request at most one scoped analyst repair through the graph."""
     result = call_node(
         "strategy_manager", "report",
-        "Compile exactly these five sections: " + "; ".join(SECTION_NAMES),
+        "Compile exactly these five sections: " + "; ".join(SECTION_NAMES) +
+        ". Preserve one distinct 'Insight:' line from each analyst role. Test each Insight against the supplied first earnings-release paragraph: omit it if it merely repeats that paragraph. In Investment Recommendation, state a measurable valuation trigger for changing Buy, Hold, or Sell.",
         ["research", "financial", "advisor"], "A five-part report.",
     )(state)
-    missing = missing_sections(result["report"])
+    missing = manager_requirements_missing(result["report"])
     if not missing:
         return result
     section = missing[0]
@@ -112,7 +156,7 @@ def node_manager(state: TeamState) -> dict[str, Any]:
         "Valuation Insights": "financial_analyst",
         "Future Developments and Strategic Recommendations": "investment_advisor",
         "Investment Recommendation": "investment_advisor",
-    }[section]
+    }.get(section, "investment_advisor")
     result.update({"retry_role": owner, "retry_section": section})
     return result
 
@@ -178,6 +222,18 @@ def verifier_marks(report: str, evidence: dict[str, Any]) -> list[dict[str, str]
         computed = (float(current.replace(",", "")) / float(prior.replace(",", "")) - 1) * 100
         if abs(float(stated) - computed) > 0.05:
             marks.append({"claim": "revenue-growth ratio", "mark": "Wrong", "correction": f"{computed:.2f}% from the quoted inputs"})
+    release_eps = evidence.get("earnings_release_diluted_eps") or evidence.get("annual_numbers", {}).get("diluted_eps", {}).get("value")
+    price = evidence.get("price", {}).get("value")
+    if release_eps and price:
+        expected_pe = float(price) / float(release_eps)
+        for claimed in re.findall(r"(?:trailing\s+)?(?:P/E(?:\s+ratio)?|price[- ]to[- ]earnings)\s*(?:was|is|of|:|=|at)?\s*([0-9]+(?:\.[0-9]+)?)\s*x?", report, re.I):
+            mark = "Correct" if abs(float(claimed) - expected_pe) <= 0.05 else "Wrong"
+            marks.append({"claim": "P/E dependent on diluted EPS", "mark": mark, "correction": f"{expected_pe:.2f}x = ${float(price):.2f} / ${float(release_eps):.2f}; saved diluted-EPS evidence"})
+        # A displayed formula must use the same corrected per-share input, even if
+        # its final rounded P/E happens to look correct by coincidence.
+        for divisor in re.findall(r"(?:P/E(?:\s+ratio)?|price[- ]to[- ]earnings).{0,400}?/\s*\$?([0-9]+(?:\.[0-9]+)?)", report, re.I):
+            if abs(float(divisor) - float(release_eps)) > 0.005:
+                marks.append({"claim": "P/E formula diluted-EPS input", "mark": "Wrong", "correction": f"Use ${float(release_eps):.2f}; saved diluted-EPS evidence"})
     if not marks:
         marks.append({"claim": "sourced numbers", "mark": "Unsupported", "correction": "No recognizable sourced number was found."})
     return marks
@@ -224,7 +280,7 @@ def build_graph():
     graph.add_node("retry_research", retry_task("research_analyst", "research"))
     graph.add_node("retry_financial", retry_task("financial_analyst", "financial"))
     graph.add_node("retry_advisor", retry_task("investment_advisor", "advisor"))
-    graph.add_node("strategy_manager_retry", call_node("strategy_manager", "report", "Compile exactly these five sections: " + "; ".join(SECTION_NAMES) + ". This is the one allowed repair pass; do not request another retry.", ["research", "financial", "advisor"], "A complete five-part report.", save_name="strategy_manager_retry"))
+    graph.add_node("strategy_manager_retry", call_node("strategy_manager", "report", "Compile exactly these five sections: " + "; ".join(SECTION_NAMES) + ". This is the one allowed repair pass. Preserve three distinct Insight: lines, each tested against the supplied first earnings-release paragraph, and state a measurable valuation trigger in the recommendation. Do not request another retry.", ["research", "financial", "advisor"], "A complete five-part report.", save_name="strategy_manager_retry"))
     graph.add_node("verifier", node_verifier)
     graph.add_edge(START, "steps"); graph.add_edge("steps", "research_analyst"); graph.add_edge("research_analyst", "financial_analyst")
     graph.add_edge("financial_analyst", "investment_advisor"); graph.add_edge("investment_advisor", "strategy_manager")
@@ -257,15 +313,17 @@ def main() -> None:
         evidence = json.loads((original / "evidence.json").read_text(encoding="utf-8"))
         report = (original / "report.md").read_text(encoding="utf-8")
         matches = re.findall(r"\$([0-9]+(?:\.[0-9]{2})?)\s+per diluted share", evidence.get("earnings_release_excerpt", ""), re.I)
-        if not matches:
-            raise RuntimeError("The earnings release did not contain a diluted-EPS per-share line to seed.")
-        eps = max(map(float, matches))
+        eps = max(map(float, matches)) if matches else evidence.get("annual_numbers", {}).get("diluted_eps", {}).get("value")
+        if eps is None:
+            raise RuntimeError("Saved evidence did not contain a diluted-EPS figure to seed.")
+        eps = float(eps)
         seeded = original.parent / f"{original.name}-seeded-eps-error-{datetime.now(timezone.utc).strftime('%H%M%S')}"
         if seeded.exists():
             raise SystemExit(f"Seeded run already exists: {seeded}")
         shutil.copytree(original, seeded, ignore=shutil.ignore_patterns("verified_report.md"))
         report_path = seeded / "report.md"
         changed = report.replace(f"${eps:.2f}", f"${eps + 1:.2f}")
+        changed = changed.replace(f"/ {eps:.2f}", f"/ {eps + 1:.2f}")
         if changed == report:
             raise RuntimeError("The report did not contain the current diluted-EPS figure to seed.")
         report_path.write_text(changed, encoding="utf-8")
