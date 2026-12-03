@@ -297,6 +297,7 @@ def main() -> None:
     parser.add_argument("--price", type=float)
     parser.add_argument("--price-date")
     parser.add_argument("--price-source")
+    parser.add_argument("--market-file", type=Path)
     parser.add_argument("--verify-only", type=Path)
     parser.add_argument("--seed-eps-error", type=Path, metavar="RUN", help="Copy RUN, raise diluted EPS by $1, then verify the copy.")
     parser.add_argument("--invented-growth-error", type=Path, metavar="RUN", help="Copy RUN, add a growth claim four points too high, then verify the copy.")
@@ -345,14 +346,19 @@ def main() -> None:
         node_verifier({"run_dir": str(seeded), "report": report, "evidence": evidence})
         print(seeded / "verified_report.md")
         return
-    if not args.ticker or not args.peers or args.price is None or not args.price_date or not args.price_source:
-        raise SystemExit("Provide TICKER --peers PEER1,PEER2 --price PRICE --price-date YYYY-MM-DD --price-source SOURCE.")
-    # Reuse the audited seven code steps to collect and save SEC evidence. The fallback mode makes
-    # no model calls; the LangGraph below is the only agent workflow used for the final report.
+    if not args.ticker or not args.peers or (not args.market_file and (args.price is None or not args.price_date or not args.price_source)):
+        raise SystemExit("Provide TICKER --peers PEER1,PEER2 and either --market-file or --price PRICE --price-date YYYY-MM-DD --price-source SOURCE.")
+    # Reuse the audited seven code steps to collect and save SEC evidence.  This is
+    # evidence collection, not an outage fallback: the LangGraph below is the only
+    # workflow that creates the research report.
     desk.load_env()
     before = set(RUNS.glob(f"{args.ticker.lower()}-*"))
-    subprocess.run([sys.executable, str(ROOT / "desk.py"), args.ticker, "--peers", args.peers,
-                    "--price", str(args.price), "--price-date", args.price_date, "--price-source", args.price_source, "--fallback"],
+    command = [sys.executable, str(ROOT / "desk.py"), args.ticker, "--peers", args.peers, "--evidence-only"]
+    if args.market_file:
+        command += ["--market-file", str(args.market_file)]
+    else:
+        command += ["--price", str(args.price), "--price-date", args.price_date, "--price-source", args.price_source]
+    subprocess.run(command,
                    check=True, cwd=ROOT)
     created = sorted(set(RUNS.glob(f"{args.ticker.lower()}-*")) - before)
     if len(created) != 1:

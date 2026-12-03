@@ -19,12 +19,15 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import requests
 from google import genai
 
 
 ROOT = Path(__file__).parent
+sys.path.insert(0, str(ROOT / "skills" / "spinoff-worksheet"))
+import market_data  # noqa: E402
 RUNS = ROOT / "runs"
 SEC_DATA = "https://data.sec.gov"
 SEC_ARCHIVES = "https://www.sec.gov/Archives/edgar/data"
@@ -136,6 +139,29 @@ def earnings_release(session: requests.Session, cik: str, filings: list[dict[str
                 return filing, plain_text(get_text(session, url)), url
             return filing, text, accession_url(cik, filing)
     raise SystemExit("No Item 2.02 earnings-release 8-K was found in the recent SEC filings.")
+
+
+def earnings_release_time(filing: dict[str, str], release_text: str) -> tuple[datetime, str, bool]:
+    """Use an exhibit time only when it is explicitly labelled; otherwise disclose the SEC fallback."""
+    match = re.search(
+        r"(?:released|published|issued)(?:\s+at|\s+on|\s*:)?\s*"
+        r"([A-Z][a-z]+\s+\d{1,2},\s+\d{4})[^\n]{0,40}?(\d{1,2}:\d{2}\s*[AP]M)\s*(ET|EST|EDT|UTC)?",
+        release_text, re.I,
+    )
+    if match:
+        zone = (match.group(3) or "ET").upper()
+        tz = timezone.utc if zone == "UTC" else ZoneInfo("America/New_York")
+        parsed = datetime.strptime(f"{match.group(1)} {match.group(2)}", "%B %d, %Y %I:%M %p").replace(tzinfo=tz)
+        return parsed, "explicit timestamp in earnings-release exhibit", False
+    accepted = filing.get("acceptanceDateTime", "")
+    try:
+        parsed = datetime.strptime(accepted, "%Y%m%d%H%M%S").replace(tzinfo=ZoneInfo("America/New_York"))
+    except ValueError:
+        try:
+            parsed = datetime.fromisoformat(accepted.replace("Z", "+00:00"))
+        except ValueError as error:
+            raise SystemExit("The earnings release has no usable explicit timestamp or SEC acceptance timestamp.") from error
+    return parsed, "SEC filing acceptance timestamp; fallback because the exhibit has no explicit release time", True
 
 
 ANNUAL_TAGS: dict[str, tuple[str, ...]] = {
@@ -346,10 +372,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the FIN 67110 filing-grounded research desk.")
     parser.add_argument("ticker", help="A U.S.-listed ticker")
     parser.add_argument("--peers", required=True, help="Comma-separated peer tickers")
-    parser.add_argument("--price", type=float, required=True, help="Last close before the earnings release")
-    parser.add_argument("--price-date", required=True, help="Date of that close, YYYY-MM-DD")
-    parser.add_argument("--price-source", required=True, help="Declared source for the official close, for example LSEG Workspace export")
-    parser.add_argument("--fallback", action="store_true", help="Write the course-approved outage fallback report without model calls")
+    parser.add_argument("--price", type=float, help="Last close before the earnings release")
+    parser.add_argument("--price-date", help="Date of that close, YYYY-MM-DD")
+    parser.add_argument("--price-source", help="Declared source for the official close, for example LSEG Workspace export")
+    parser.add_argument("--market-file", type=Path, help="Official LSEG CSV/XLSX with one ticker or RIC series, Close, and Daily Value Traded.")
+    output_mode = parser.add_mutually_exclusive_group()
+    output_mode.add_argument("--fallback", action="store_true", help="Write the course-approved outage fallback report without model calls")
+    output_mode.add_argument("--evidence-only", action="store_true", help="Save filing evidence only; do not create a report.")
     args = parser.parse_args()
 
     load_env()
@@ -360,6 +389,11 @@ def main() -> None:
     peers = [item.strip().upper() for item in args.peers.split(",") if item.strip()]
     if not peers:
         raise SystemExit("Provide at least one peer ticker.")
+    manual_price = (args.price, args.price_date, args.price_source)
+    if args.market_file and any(item is not None for item in manual_price):
+        raise SystemExit("Use either --market-file or --price, --price-date, and --price-source; not both.")
+    if not args.market_file and (args.price is None or not args.price_date or not args.price_source):
+        raise SystemExit("Provide --market-file, or provide --price, --price-date, and --price-source together.")
 
     run_dir = RUNS / f"{ticker.lower()}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
     run_dir.mkdir(parents=True)
@@ -377,7 +411,19 @@ def main() -> None:
     facts = get_json(session, f"{SEC_DATA}/api/xbrl/companyfacts/CIK{cik}.json")
     numbers = annual_numbers(facts)
     add_prior_year_equity(facts, numbers)
-    print("Step 5/7: calculate ratios in code")
+    print("Step 5/7: find latest earnings release")
+    release, release_text, release_url = earnings_release(session, cik, filings)
+    release_time, release_time_source, release_time_fallback = earnings_release_time(release, release_text)
+    if args.market_file:
+        try:
+            selected = market_data.last_close_before(args.market_file, ticker, release_time)
+        except ValueError as error:
+            raise SystemExit(f"Market-data file refused: {error}") from error
+        if not selected:
+            raise SystemExit("Market-data file has no official close before the earnings-release timestamp. Do not substitute a price.")
+        args.price_date, args.price = selected[0].isoformat(), selected[1]
+        args.price_source = f"LSEG Workspace export: {args.market_file.name}; selected from the last regular-session close before the earnings-release timestamp"
+    print("Step 6/7: calculate ratios in code")
     ratios = calculated_ratios(numbers)
     diluted_eps = float(numbers.get("diluted_eps", {}).get("value", 0))
     if diluted_eps > 0:
@@ -387,8 +433,6 @@ def main() -> None:
             "price_date": args.price_date,
         }
     revenue_history = annual_revenue_history(facts)
-    print("Step 6/7: find latest earnings release")
-    release, release_text, release_url = earnings_release(session, cik, filings)
     print("Step 7/7: retrieve peer facts")
     peer_summary: dict[str, Any] = {}
     for peer in peers:
@@ -403,7 +447,7 @@ def main() -> None:
     sources = {
         "latest_10k": {"form": latest_10k["form"], "accession": latest_10k["accessionNumber"], "filed": latest_10k.get("filingDate"), "url": accession_url(cik, latest_10k)},
         "latest_10q": {"accession": latest_10q["accessionNumber"], "filed": latest_10q.get("filingDate"), "url": accession_url(cik, latest_10q)},
-        "earnings_release": {"accession": release["accessionNumber"], "filed": release.get("filingDate"), "url": release_url},
+        "earnings_release": {"accession": release["accessionNumber"], "filed": release.get("filingDate"), "acceptance_timestamp": release.get("acceptanceDateTime"), "url": release_url},
         "company_facts": f"{SEC_DATA}/api/xbrl/companyfacts/CIK{cik}.json",
     }
     evidence = {
@@ -414,8 +458,10 @@ def main() -> None:
         "ratios_calculated_in_code": ratios,
         "revenue_history": revenue_history,
         "price": {"value": args.price, "date": args.price_date, "source": args.price_source,
-                  "definition": "last close before the earnings release"},
+                  "definition": "last official regular-session close before the earnings-release timestamp"},
         "release_date": release.get("filingDate"),
+        "earnings_release_timestamp": {"value": release_time.isoformat(), "source": release_time_source,
+                                        "fallback": release_time_fallback},
         "earnings_release_diluted_eps": release_diluted_eps(release_text),
         "earnings_release_first_paragraph": first_substantive_paragraph(release_text),
         "peers": peer_summary,
@@ -429,6 +475,13 @@ def main() -> None:
     (filings_dir / "latest_10q.txt").write_text(ten_q_text, encoding="utf-8")
     (filings_dir / "earnings_release.txt").write_text(release_text, encoding="utf-8")
     (run_dir / "evidence.json").write_text(json.dumps(evidence, indent=2, default=str), encoding="utf-8")
+
+    # The agent-team workflow uses this path to collect the same saved SEC evidence
+    # before it starts its research roles.  Do not create an outage fallback here:
+    # a fallback report is a user-facing terminal result, not an intermediate stage.
+    if args.evidence_only:
+        print(f"Saved evidence: {run_dir / 'evidence.json'}")
+        return
 
     # Keep each role's prompt small. Full filing evidence remains in evidence.json for audit.
     research_context = {

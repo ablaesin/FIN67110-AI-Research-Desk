@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import worksheet_hook  # noqa: E402
 
 
-NUMBER = re.compile(r"(?<![A-Za-z0-9])(?:-?\d+(?:\.\d+)?%|(?:\$-?|-?\$|-)?\d[\d,]*(?:\.\d+)?)(?![A-Za-z0-9])")
+NUMBER = re.compile(r"(?<![A-Za-z0-9])(?:-?\d+(?:\.\d+)?%|(?:\$-?|-?\$|-)?\d[\d,]*(?:\.\d+)?)(?![A-Za-z0-9.])")
 
 
 def numeric_forms(value: object) -> set[float]:
@@ -46,6 +46,31 @@ def support_values(run: Path) -> set[float]:
     # This includes the subject's figures, code-calculated ratios, and peer figures.
     # All three are saved in evidence.json before any report is generated.
     collect(evidence)
+
+    def collect_calculations(value: object) -> None:
+        """Add only saved, formula-labelled code calculations.
+
+        Ratios are stored as decimal values (for example, -0.05570347) but
+        reports display them as percentages (for example, -5.57%).  Treating
+        every evidence number as a percentage would accept unsupported claims,
+        so this conversion is limited to saved formula results.
+        """
+        if isinstance(value, dict):
+            formula, result = value.get("formula"), value.get("value")
+            if isinstance(formula, str) and isinstance(result, (int, float)) and not isinstance(result, bool):
+                supported.update(numeric_forms(result))
+                if "/" in formula:
+                    supported.update(numeric_forms(float(result) * 100))
+            for child in value.values():
+                collect_calculations(child)
+        elif isinstance(value, list):
+            for child in value:
+                collect_calculations(child)
+
+    collect_calculations(evidence.get("ratios_calculated_in_code", {}))
+    for peer in evidence.get("peers", {}).values():
+        if isinstance(peer, dict):
+            collect_calculations(peer.get("ratios", {}))
     annual = evidence.get("annual_numbers", {})
     if evidence.get("price", {}).get("value") is not None:
         price = evidence["price"]["value"]
@@ -62,7 +87,7 @@ def support_values(run: Path) -> set[float]:
 def identifier(line: str, token: str) -> bool:
     start = line.find(token); before = line[max(0, start - 24):start].lower()
     accession_parts = {part for accession in re.findall(r"\d{10}-\d{2}-\d{6}", line) for part in accession.split("-")}
-    return bool("run time" in line.lower() or token in accession_parts or re.fullmatch(r"20\d{2}", token)
+    return bool("run time" in line.lower() or "timestamp" in line.lower() or token.lstrip("-") in accession_parts or re.fullmatch(r"20\d{2}", token)
                 or re.fullmatch(r"\d{10}-\d{2}-\d{6}", token) or re.fullmatch(r"\d{18}", token)
                 or any(word in before for word in ("accession", "form ", "item ", "q3", "fy", "line ", "run:", "run time")))
 

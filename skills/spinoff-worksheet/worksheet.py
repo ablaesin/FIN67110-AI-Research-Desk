@@ -50,6 +50,28 @@ def source_line(item: dict) -> str:
     return f"{item.get('form', '10-K')} {item['accession']}; XBRL {item['tag']}, period {item['period_end']}"
 
 
+def peer_lines(peers: dict) -> list[str]:
+    """Render saved SEC peer facts deterministically; a model does not format these ratios."""
+    lines = []
+    for ticker, peer in sorted(peers.items()):
+        if not isinstance(peer, dict) or peer.get("error"):
+            lines.append(f"{ticker}: not known; {peer.get('error', 'peer facts were not saved') if isinstance(peer, dict) else 'peer facts were not saved'}")
+            continue
+        numbers, ratios = peer.get("numbers", {}), peer.get("ratios", {})
+        revenue, operating = numbers.get("revenue"), numbers.get("operating_income")
+        margin = ratios.get("operating_margin")
+        parts = []
+        if revenue: parts.append(f"revenue {money(float(revenue['value']))}; {source_line(revenue)}")
+        else: parts.append("revenue not known")
+        if operating: parts.append(f"operating income {money(float(operating['value']))}; {source_line(operating)}")
+        else: parts.append("operating income not known")
+        if margin:
+            parts.append(f"operating margin {float(margin['value']) * 100:.2f}%; calculated as {margin['formula']}")
+        else: parts.append("operating margin not computed")
+        lines.append(f"{ticker}: " + "; ".join(parts))
+    return lines or ["not known; no peer facts were saved"]
+
+
 def information_statement_facts(text: str) -> dict[str, str]:
     """Extract only explicitly stated financing facts from a saved Form 10 exhibit."""
     debt = re.search(r"aggregate principal amount of \$(\d+(?:\.\d+)?) billion", text, re.I)
@@ -149,6 +171,10 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
     price_line = "price: not computed" if not price else (
         f"price: ${float(price['value']):.2f} on {price['date']}; {price['source']} [price]"
     )
+    release_timestamp = evidence.get("earnings_release_timestamp", {})
+    release_timestamp_line = (f"earnings-release timestamp: {release_timestamp.get('value')}; source: "
+                              f"{release_timestamp.get('source', 'not known')}"
+                              if release_timestamp else "earnings-release timestamp: not known")
     ocf_line = ("owner cash flow: not computed; the method requires after-tax operating income, "
                 "and net income is not substituted for that measure.")
     if values is None:
@@ -167,13 +193,15 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
         "middle_case_per_share": values["middle"] if values else None,
         "price_against_low_case": (float(price["value"]) / values["low"] - 1) if values and price else None,
     }
-    liquidity_value = market_data.median_dollar_volume(market_file, ticker) if market_file else None
-    liquidity = (liquidity_value, str(market_file)) if liquidity_value is not None else None
+    liquidity_summary = market_data.average_dollar_volume(market_file, ticker, date.fromisoformat(price["date"])) if market_file and price else None
+    liquidity = (float(liquidity_summary["average"]), market_file.name) if liquidity_summary else None
     if liquidity:
         evidence["market_data"] = {
-            "median_daily_dollar_volume": liquidity[0],
+            "average_daily_dollar_volume": liquidity[0],
             "source": market_file.name,
-            "method": "median(daily value traded)",
+            "method": "average(daily value traded through selected close)",
+            "start": liquidity_summary["start"].isoformat(), "end": liquidity_summary["end"].isoformat(),
+            "observations": liquidity_summary["observations"],
         }
     (run_dir / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     facts = {
@@ -209,17 +237,18 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
         claim("depreciation_and_amortization", "depreciation and amortization"), claim("diluted_weighted_average_shares", "diluted weighted-average shares"), "",
         "## Owner cash flow and value", ocf_line,
         (f"historical owner cash flow: {money(historic_owner_cash_flow)} = {money(info['historic_net_income'])} + {money(info['historic_depreciation'] + info['historic_amortization'])} - {money(info['historic_capex'])}; historic; Form 10 information statement, Combined Statements of Cash Flows" if historic_owner_cash_flow is not None else "historical owner cash flow: not known"),
-        *value_lines, price_line, "",
+        *value_lines, price_line, release_timestamp_line, "",
+        "## Peer comparison", *peer_lines(evidence.get("peers", {})), "",
         "## Liquidity",
-        (f"median daily dollar volume: {money(liquidity[0])}; source: {liquidity[1]} [liquidity: median(daily value traded)]\n"
-         f"purchase size: {'allowed' if 10000 <= liquidity[0] * 0.10 else 'not determined'}; $10,000 project limit against 10% of median daily dollar volume"
-         if liquidity else "median daily dollar volume: not known; purchase size: not determined; supply an official LSEG close-and-value-traded export with --market-file."), "",
+        (f"average daily dollar volume: {money(liquidity[0])}; source: {liquidity[1]}; {liquidity_summary['observations']} observations from {liquidity_summary['start']} through {liquidity_summary['end']} [liquidity: average(daily value traded)]\n"
+         f"purchase size: {'allowed' if 10000 <= liquidity[0] * 0.10 else 'not determined'}; $10,000 project limit against 10% of average daily dollar volume"
+         if liquidity else "average daily dollar volume: not known; purchase size: not determined; supply an official LSEG close-and-value-traded export with --market-file."), "",
         "## Judgment", judgment, "", "## Release view", release_view,
         f"conviction: {conviction}; worksheet-method conviction rule.", "", "## Not known",
         "- after-tax operating income",
         *( ["- depreciation and amortization"] if depreciation is None else []),
         *( ["- reliable share count for valuation"] if shares is None else []),
-        *( ["- median daily dollar volume"] if liquidity is None else []),
+        *( ["- average daily dollar volume"] if liquidity is None else []),
         *( ["- Form 4 open-market purchases"] if reg and not purchases else []), "",
     ]
     output = run_dir / "worksheet.md"

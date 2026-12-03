@@ -14,7 +14,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent
 sys.path.insert(0, str(ROOT / "skills" / "spinoff-worksheet"))
-import market_data
 
 RUNS = ROOT / "runs"
 WORKSHEET = ROOT / "skills" / "spinoff-worksheet" / "worksheet.py"
@@ -109,26 +108,26 @@ def main() -> None:
     else:
         ticker = args.ticker.upper()
     saved = latest_saved(ticker)
-    if saved and not all((args.peers, args.price is not None, args.price_date, args.price_source)):
+    if saved:
         evidence = json.loads((saved / "evidence.json").read_text(encoding="utf-8"))
         args.peers = args.peers or ",".join(evidence.get("peers", {}).keys())
-        args.price = args.price if args.price is not None else evidence["price"]["value"]
-        args.price_date = args.price_date or evidence["price"]["date"]
-        args.price_source = args.price_source or evidence["price"]["source"]
-    if args.market_file and args.price is None:
-        record = screen_record(ticker)
-        if not record or not record.get("distribution_date"):
-            raise SystemExit("The registry has no distribution date for this ticker. Provide --price, --price-date, and --price-source.")
-        distribution = __import__("datetime").datetime.strptime(record["distribution_date"], "%B %d, %Y").date()
-        selected = market_data.first_close_after(args.market_file, ticker, distribution)
-        if not selected: raise SystemExit("The market file has no official close after the distribution date.")
-        args.price_date, args.price = selected[0].isoformat(), selected[1]
-        args.price_source = f"LSEG Workspace export: {args.market_file.name}; first official close after distribution"
-    if not all((args.peers, args.price is not None, args.price_date, args.price_source)):
-        raise SystemExit("A new ticker needs --peers, --price, --price-date, and --price-source. A saved run supplies these inputs automatically.")
+        if not args.market_file:
+            args.price = args.price if args.price is not None else evidence["price"]["value"]
+            args.price_date = args.price_date or evidence["price"]["date"]
+            args.price_source = args.price_source or evidence["price"]["source"]
+    if args.market_file and any((args.price is not None, args.price_date, args.price_source)):
+        raise SystemExit("Use either --market-file or --price, --price-date, and --price-source; not both.")
+    if not args.peers:
+        raise SystemExit("A new ticker needs --peers. SEC filings do not provide reliable comparable-company selections.")
+    if not args.market_file and not all((args.price is not None, args.price_date, args.price_source)):
+        raise SystemExit("A new ticker needs --peers and either --market-file or --price, --price-date, and --price-source. A saved run supplies these inputs automatically.")
     print("order: pick → agent team → worksheet → worksheet hook → final-report hook")
     before = set(RUNS.glob(f"{ticker.lower()}-*")); start = time.monotonic()
-    command = [sys.executable, str(ROOT / "agent_team.py"), ticker, "--peers", args.peers, "--price", str(args.price), "--price-date", args.price_date, "--price-source", args.price_source]
+    command = [sys.executable, str(ROOT / "agent_team.py"), ticker, "--peers", args.peers]
+    if args.market_file:
+        command += ["--market-file", str(args.market_file)]
+    else:
+        command += ["--price", str(args.price), "--price-date", args.price_date, "--price-source", args.price_source]
     try:
         subprocess.run(command, check=True, cwd=ROOT)
     except subprocess.CalledProcessError as error:
