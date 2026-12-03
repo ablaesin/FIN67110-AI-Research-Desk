@@ -153,7 +153,8 @@ Replay copies saved files and makes no network request. It writes the same final
 and runs both hooks.
 
 Start the local Lab 05 page with the command below. It runs `one_desk.py` for a submitted ticker
-and displays the saved `final_report.md`. It does not publish a site.
+and displays the saved `final_report.md`. For a new ticker, the page asks for comparable tickers,
+the official close, close date, and close source. It does not publish a site.
 
 ```bash
 .venv/bin/python lab05_page.py
