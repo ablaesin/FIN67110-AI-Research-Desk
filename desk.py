@@ -28,6 +28,7 @@ from google import genai
 ROOT = Path(__file__).parent
 sys.path.insert(0, str(ROOT / "skills" / "spinoff-worksheet"))
 import market_data  # noqa: E402
+import peer_selection  # noqa: E402
 RUNS = ROOT / "runs"
 SEC_DATA = "https://data.sec.gov"
 SEC_ARCHIVES = "https://www.sec.gov/Archives/edgar/data"
@@ -371,11 +372,13 @@ The next review should compare the quarterly earnings-release figures and outloo
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the FIN 67110 filing-grounded research desk.")
     parser.add_argument("ticker", help="A U.S.-listed ticker")
-    parser.add_argument("--peers", required=True, help="Comma-separated peer tickers")
+    parser.add_argument("--peers", help="Comma-separated peer tickers; optional override")
     parser.add_argument("--price", type=float, help="Last close before the earnings release")
     parser.add_argument("--price-date", help="Date of that close, YYYY-MM-DD")
     parser.add_argument("--price-source", help="Declared source for the official close, for example LSEG Workspace export")
     parser.add_argument("--market-file", type=Path, help="Official LSEG CSV/XLSX with one ticker or RIC series, Close, and Daily Value Traded.")
+    parser.add_argument("--earnings-release-url", help="Optional SEC Exhibit 99.1 URL supplied for a live presentation")
+    parser.add_argument("--sec-acceptance-time", help="Optional EDGAR Accepted timestamp supplied for a live presentation")
     output_mode = parser.add_mutually_exclusive_group()
     output_mode.add_argument("--fallback", action="store_true", help="Write the course-approved outage fallback report without model calls")
     output_mode.add_argument("--evidence-only", action="store_true", help="Save filing evidence only; do not create a report.")
@@ -386,14 +389,12 @@ def main() -> None:
         raise SystemExit("API_KEY is required in .env.")
     session = sec_session()
     ticker = args.ticker.upper()
-    peers = [item.strip().upper() for item in args.peers.split(",") if item.strip()]
-    if not peers:
-        raise SystemExit("Provide at least one peer ticker.")
+    peers = [item.strip().upper() for item in (args.peers or "").split(",") if item.strip()]
     manual_price = (args.price, args.price_date, args.price_source)
     if args.market_file and any(item is not None for item in manual_price):
         raise SystemExit("Use either --market-file or --price, --price-date, and --price-source; not both.")
-    if not args.market_file and (args.price is None or not args.price_date or not args.price_source):
-        raise SystemExit("Provide --market-file, or provide --price, --price-date, and --price-source together.")
+    if not args.market_file and any(manual_price) and (args.price is None or not args.price_date or not args.price_source):
+        raise SystemExit("Provide --price, --price-date, and --price-source together.")
 
     run_dir = RUNS / f"{ticker.lower()}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
     run_dir.mkdir(parents=True)
@@ -413,7 +414,18 @@ def main() -> None:
     add_prior_year_equity(facts, numbers)
     print("Step 5/7: find latest earnings release")
     release, release_text, release_url = earnings_release(session, cik, filings)
+    if args.earnings_release_url:
+        supplied = args.earnings_release_url
+        expected = f"/Archives/edgar/data/{int(cik)}/"
+        if not supplied.startswith("https://www.sec.gov/") or expected not in supplied:
+            raise SystemExit("Supplied earnings-release URL must be an SEC Archives URL for the selected ticker.")
+        release_url, release_text = supplied, plain_text(get_text(session, supplied))
+    if args.sec_acceptance_time:
+        release["acceptanceDateTime"] = args.sec_acceptance_time
     release_time, release_time_source, release_time_fallback = earnings_release_time(release, release_text)
+    if args.sec_acceptance_time:
+        release_time_source = "user-supplied EDGAR Accepted timestamp; presentation override"
+        release_time_fallback = True
     if args.market_file:
         try:
             selected = market_data.last_close_before(args.market_file, ticker, release_time)
@@ -423,10 +435,14 @@ def main() -> None:
             raise SystemExit("Market-data file has no official close before the earnings-release timestamp. Do not substitute a price.")
         args.price_date, args.price = selected[0].isoformat(), selected[1]
         args.price_source = f"LSEG Workspace export: {args.market_file.name}; selected from the last regular-session close before the earnings-release timestamp"
+    if not peers:
+        peers, peer_rationale = peer_selection.select(ticker, submissions.get("sic"))
+    else:
+        peer_rationale = {"method": "user-supplied override", "target_sic": str(submissions.get("sic", "not available")), "candidates": peers}
     print("Step 6/7: calculate ratios in code")
     ratios = calculated_ratios(numbers)
     diluted_eps = float(numbers.get("diluted_eps", {}).get("value", 0))
-    if diluted_eps > 0:
+    if diluted_eps > 0 and args.price is not None:
         ratios["trailing_price_to_earnings"] = {
             "formula": "supplied_price / diluted_eps",
             "value": round(args.price / diluted_eps, 6),
@@ -465,6 +481,7 @@ def main() -> None:
         "earnings_release_diluted_eps": release_diluted_eps(release_text),
         "earnings_release_first_paragraph": first_substantive_paragraph(release_text),
         "peers": peer_summary,
+        "peer_selection": {**peer_rationale, **peer_selection.cache_note()},
         "business_and_mda_excerpt": business_and_mda_excerpt(ten_k_text),
         "latest_10q_excerpt": ten_q_text[:12000],
         "earnings_release_excerpt": release_text[:24000],

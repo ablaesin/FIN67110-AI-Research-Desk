@@ -31,13 +31,29 @@ Strategy Manager. It writes its evidence and a five-part Markdown report in `run
    .venv/bin/python -m pip install -r requirements.txt
    ```
 
-3. Run the desk with a ticker, comparable companies, and the last close before the
-   earnings release. The price is supplied by the user because SEC filings do not
-   contain a market close.
+3. Run the desk with a ticker. It retrieves the SEC filings and latest Item 2.02
+   earnings release, records the actual exhibit timestamp when present, and otherwise
+   labels EDGAR Accepted time as a fallback. It selects peers from its reviewed SEC-SIC
+   seed map without rebuilding a universe during the live run. A SIC miss is saved as
+   peer comparison not available; it is never replaced by a model guess.
 
    ```bash
-   .venv/bin/python desk.py TICKER --peers PEER1,PEER2,PEER3 --price 123.45 --price-date YYYY-MM-DD --price-source "LSEG Workspace export"
+   .venv/bin/python one_desk.py TICKER
    ```
+
+   SEC does not publish market closes. The ticker-only report therefore marks price,
+   price-dependent valuation, and liquidity as not available unless an authorized
+   source is configured or supplied. Manual price fields and LSEG CSV/XLSX uploads
+   remain the reliable backup options. The browser UI puts them, plus an Exhibit 99.1
+   URL and EDGAR Accepted-time override for the live presentation, in Advanced Options.
+
+   Optional automated LSEG retrieval needs the LSEG Data Library, an App Key, the
+   LSEG Workspace Desktop application running on the same computer, and an account
+   entitled to the requested price and volume fields. Set `LSEG_APP_KEY` in `.env` and
+   install/configure the vendor library locally; browser-only Workspace is not enough.
+   This repository does not store an App Key, credentials, or vendor data. It starts
+   and shows both visual themes without `assets/local-only/`; those local images are
+   optional presentation assets.
 
 The report file begins with the filing accession numbers and run time. The matching
 `evidence.json` preserves each XBRL tag, period, accession number, and calculation.
@@ -139,9 +155,9 @@ Print the immutable live-run score table with:
 ## Lab 08 — one desk
 
 `one_desk.py` uses a fixed code order: pick, agent team, worksheet, worksheet hook, and final
-report hook. A model does not choose a part or its order. For a ticker with a saved run, the
-command reuses its peers and approved price input; a new ticker needs those inputs on the command
-line.
+report hook. A model does not choose a part or its order. A new ticker runs from the ticker alone;
+saved inputs may still be reused and manual peers, prices, LSEG files, and presentation overrides
+remain available when supplied.
 
 ```bash
 .venv/bin/python one_desk.py AMPX

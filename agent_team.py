@@ -298,6 +298,8 @@ def main() -> None:
     parser.add_argument("--price-date")
     parser.add_argument("--price-source")
     parser.add_argument("--market-file", type=Path)
+    parser.add_argument("--earnings-release-url")
+    parser.add_argument("--sec-acceptance-time")
     parser.add_argument("--verify-only", type=Path)
     parser.add_argument("--seed-eps-error", type=Path, metavar="RUN", help="Copy RUN, raise diluted EPS by $1, then verify the copy.")
     parser.add_argument("--invented-growth-error", type=Path, metavar="RUN", help="Copy RUN, add a growth claim four points too high, then verify the copy.")
@@ -346,18 +348,23 @@ def main() -> None:
         node_verifier({"run_dir": str(seeded), "report": report, "evidence": evidence})
         print(seeded / "verified_report.md")
         return
-    if not args.ticker or not args.peers or (not args.market_file and (args.price is None or not args.price_date or not args.price_source)):
-        raise SystemExit("Provide TICKER --peers PEER1,PEER2 and either --market-file or --price PRICE --price-date YYYY-MM-DD --price-source SOURCE.")
+    if not args.ticker:
+        raise SystemExit("Provide a ticker.")
+    if not args.market_file and any((args.price is not None, args.price_date, args.price_source)) and (args.price is None or not args.price_date or not args.price_source):
+        raise SystemExit("Provide --price, --price-date, and --price-source together.")
     # Reuse the audited seven code steps to collect and save SEC evidence.  This is
     # evidence collection, not an outage fallback: the LangGraph below is the only
     # workflow that creates the research report.
     desk.load_env()
     before = set(RUNS.glob(f"{args.ticker.lower()}-*"))
-    command = [sys.executable, str(ROOT / "desk.py"), args.ticker, "--peers", args.peers, "--evidence-only"]
+    command = [sys.executable, str(ROOT / "desk.py"), args.ticker, "--evidence-only"]
+    if args.peers: command += ["--peers", args.peers]
     if args.market_file:
         command += ["--market-file", str(args.market_file)]
     else:
-        command += ["--price", str(args.price), "--price-date", args.price_date, "--price-source", args.price_source]
+        if args.price is not None: command += ["--price", str(args.price), "--price-date", args.price_date, "--price-source", args.price_source]
+    if args.earnings_release_url: command += ["--earnings-release-url", args.earnings_release_url]
+    if args.sec_acceptance_time: command += ["--sec-acceptance-time", args.sec_acceptance_time]
     subprocess.run(command,
                    check=True, cwd=ROOT)
     created = sorted(set(RUNS.glob(f"{args.ticker.lower()}-*")) - before)

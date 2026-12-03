@@ -2,5 +2,6 @@
 .venv/
 __pycache__/
 runs/
+assets/local-only/
 skills/spinoff-seeker/output/
 *.pyc

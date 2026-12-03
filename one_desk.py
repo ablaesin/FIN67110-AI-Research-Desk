@@ -92,6 +92,8 @@ def main() -> None:
     parser.add_argument("--price-date")
     parser.add_argument("--price-source")
     parser.add_argument("--market-file", type=Path, help="Official LSEG close and Daily Value Traded CSV/XLSX for price and liquidity.")
+    parser.add_argument("--earnings-release-url")
+    parser.add_argument("--sec-acceptance-time")
     parser.add_argument("--replay", type=Path, metavar="RUN", help="Rebuild saved output without network access.")
     parser.add_argument("--offline-worksheet", action="store_true", help="Test-only: do not call the worksheet model.")
     args = parser.parse_args()
@@ -117,17 +119,18 @@ def main() -> None:
             args.price_source = args.price_source or evidence["price"]["source"]
     if args.market_file and any((args.price is not None, args.price_date, args.price_source)):
         raise SystemExit("Use either --market-file or --price, --price-date, and --price-source; not both.")
-    if not args.peers:
-        raise SystemExit("A new ticker needs --peers. SEC filings do not provide reliable comparable-company selections.")
-    if not args.market_file and not all((args.price is not None, args.price_date, args.price_source)):
-        raise SystemExit("A new ticker needs --peers and either --market-file or --price, --price-date, and --price-source. A saved run supplies these inputs automatically.")
+    if not args.market_file and any((args.price is not None, args.price_date, args.price_source)) and not all((args.price is not None, args.price_date, args.price_source)):
+        raise SystemExit("Enter the manual close, date, and source together.")
     print("order: pick → agent team → worksheet → worksheet hook → final-report hook")
     before = set(RUNS.glob(f"{ticker.lower()}-*")); start = time.monotonic()
-    command = [sys.executable, str(ROOT / "agent_team.py"), ticker, "--peers", args.peers]
+    command = [sys.executable, str(ROOT / "agent_team.py"), ticker]
+    if args.peers: command += ["--peers", args.peers]
     if args.market_file:
         command += ["--market-file", str(args.market_file)]
     else:
-        command += ["--price", str(args.price), "--price-date", args.price_date, "--price-source", args.price_source]
+        if args.price is not None: command += ["--price", str(args.price), "--price-date", args.price_date, "--price-source", args.price_source]
+    if args.earnings_release_url: command += ["--earnings-release-url", args.earnings_release_url]
+    if args.sec_acceptance_time: command += ["--sec-acceptance-time", args.sec_acceptance_time]
     try:
         subprocess.run(command, check=True, cwd=ROOT)
     except subprocess.CalledProcessError as error:

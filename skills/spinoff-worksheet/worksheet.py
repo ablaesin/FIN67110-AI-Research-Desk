@@ -129,6 +129,7 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
     ticker = evidence["ticker"].upper()
     numbers = evidence.get("annual_numbers", {})
     price = evidence.get("price", {})
+    price_available = price.get("value") is not None and price.get("date") and price.get("source")
     reg = registry_item(ticker)
     spinoff = "not applicable" if not reg else "reported"
     run_filings = run_dir / "filings"
@@ -168,7 +169,7 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
     annual_owner_cash_flow = None
     annual_shares = shares if owner_cash_flow == annual_owner_cash_flow else info.get("historic_shares")
     values = valuation(annual_owner_cash_flow, annual_shares)
-    price_line = "price: not computed" if not price else (
+    price_line = "price: not computed; no authorized market close was available" if not price_available else (
         f"price: ${float(price['value']):.2f} on {price['date']}; {price['source']} [price]"
     )
     release_timestamp = evidence.get("earnings_release_timestamp", {})
@@ -183,7 +184,7 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
         value_lines = [
             f"low case: ${values['low']:.2f} per share; 0% growth; 10% required return; 0% terminal growth [method: low_return=10%]",
             f"middle case: ${values['middle']:.2f} per share; 3% growth for five years; 9% required return; 2% terminal growth [method: middle_return=9%]",
-            f"price against low case: {(float(price['value']) / values['low'] - 1) * 100:.2f}%" if price else "price against low case: not computed",
+            f"price against low case: {(float(price['value']) / values['low'] - 1) * 100:.2f}%" if price_available else "price against low case: not computed",
         ]
     if info:
         evidence["information_statement"] = info
@@ -191,9 +192,9 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
         "historic_owner_cash_flow": historic_owner_cash_flow,
         "low_case_per_share": values["low"] if values else None,
         "middle_case_per_share": values["middle"] if values else None,
-        "price_against_low_case": (float(price["value"]) / values["low"] - 1) if values and price else None,
+        "price_against_low_case": (float(price["value"]) / values["low"] - 1) if values and price_available else None,
     }
-    liquidity_summary = market_data.average_dollar_volume(market_file, ticker, date.fromisoformat(price["date"])) if market_file and price else None
+    liquidity_summary = market_data.average_dollar_volume(market_file, ticker, date.fromisoformat(price["date"])) if market_file and price_available else None
     liquidity = (float(liquidity_summary["average"]), market_file.name) if liquidity_summary else None
     if liquidity:
         evidence["market_data"] = {
@@ -219,9 +220,9 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
             "A short judgment that ends with what in the next filing would change the view.",
             PERSONA.read_text(encoding="utf-8"),
         )
-    conviction = "Low / no action" if not values or not price else "Medium"
+    conviction = "Low / no action" if not values or not price_available else "Medium"
     release_view = "view: not computed; an annual owner-cash-flow value is not available."
-    if values and price:
+    if values and price_available:
         direction = "more than price" if values["middle"] > float(price["value"]) else "less than price"
         release_view = (f"view: {direction}; middle case ${values['middle']:.2f} against price ${float(price['value']):.2f}; "
                         "Form 10 information statement, Combined Statements of Cash Flows")
