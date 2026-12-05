@@ -32,6 +32,8 @@ import peer_selection  # noqa: E402
 RUNS = ROOT / "runs"
 SEC_DATA = "https://data.sec.gov"
 SEC_ARCHIVES = "https://www.sec.gov/Archives/edgar/data"
+GEMINI_TIMEOUT_MS = 45_000
+GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest")
 
 
 def load_env() -> None:
@@ -53,6 +55,11 @@ def sec_session() -> requests.Session:
     session = requests.Session()
     session.headers.update({"User-Agent": agent, "Accept-Encoding": "gzip, deflate"})
     return session
+
+
+def gemini_client() -> genai.Client:
+    """Create a bounded client so a provider issue cannot hold the desk UI forever."""
+    return genai.Client(api_key=os.environ["API_KEY"], http_options={"timeout": GEMINI_TIMEOUT_MS})
 
 
 def get_json(session: requests.Session, url: str) -> dict[str, Any]:
@@ -310,11 +317,12 @@ def model_call(client: genai.Client, role: str, task: str, context: dict[str, An
     )
     last_error: Exception | None = None
     response = None
-    for attempt, delay in enumerate((0, 2, 5)):
+    for attempt, delay in enumerate((0, 2)):
         if delay:
             time.sleep(delay)
-        for model in ("gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"):
+        for model in GEMINI_MODELS:
             try:
+                print(f"{role}: Gemini attempt {attempt + 1}/{2} with {model}", flush=True)
                 response = client.models.generate_content(model=model, contents=instruction)
                 break
             except Exception as error:
@@ -522,7 +530,7 @@ def main() -> None:
         print("Fallback report")
         report = fallback_report(ticker, numbers, ratios, args.price, args.price_date, sources, peer_summary)
     else:
-        client = genai.Client(api_key=os.environ["API_KEY"])
+        client = gemini_client()
         print("Research Analyst")
         research = model_call(client, "Research Analyst", "Describe the business model, competitive position, catalysts, and recent developments. Quote evidence supplied in the excerpts.", research_context, "A sourced Markdown research section.")
         print("Financial Analyst")

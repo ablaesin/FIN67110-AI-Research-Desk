@@ -87,7 +87,7 @@ def node_steps(state: TeamState) -> dict[str, Any]:
 
 def call_node(name: str, output_key: str, task: str, context_keys: list[str], expected: str, save_name: str | None = None):
     def run(state: TeamState) -> dict[str, Any]:
-        print(name.replace("_", " "))
+        print(name.replace("_", " "), flush=True)
         run_dir = Path(state["run_dir"])
         context = {key: state[key] for key in context_keys}
         if name in {"research_analyst", "financial_analyst"}:
@@ -108,7 +108,8 @@ def call_node(name: str, output_key: str, task: str, context_keys: list[str], ex
             context["sources"] = state["evidence"]["sources"]
             context["earnings_release_first_paragraph"] = state["evidence"].get("earnings_release_first_paragraph", "")
         payload = {"task": task, "context": context, "expected_output": expected}
-        output = desk.model_call(genai.Client(api_key=__import__("os").environ["API_KEY"]), name.replace("_", " ").title(), task, context, expected, role_text(name))
+        client = desk.gemini_client()
+        output = desk.model_call(client, name.replace("_", " ").title(), task, context, expected, role_text(name))
         if name in {"research_analyst", "financial_analyst", "investment_advisor"}:
             output = ensure_substantive_insight(output, name, state["evidence"])
         if output_key == "report":
@@ -254,8 +255,9 @@ def node_verifier(state: TeamState) -> dict[str, Any]:
         else:
             excerpt = text
         filing_texts[path.name] = excerpt
+    client = desk.gemini_client()
     semantic_check = desk.model_call(
-        genai.Client(api_key=os.environ["API_KEY"]), "Verifier",
+        client, "Verifier",
         "Check cited factual claims only. Do not assess the Investment Recommendation thesis. "
         "Treat a number as Correct when it agrees after ordinary display rounding (for example, 10.1% versus 10.128%, or 3.85% versus 3.8545%). "
         "A price claim is supported when it matches saved_facts.price value and date, and its source is saved_facts.price source; a price is not expected to appear in an SEC filing. "

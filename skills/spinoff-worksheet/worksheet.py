@@ -200,7 +200,7 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
         evidence["market_data"] = {
             "average_daily_dollar_volume": liquidity[0],
             "source": market_file.name,
-            "method": "average(daily value traded through selected close)",
+            "method": f"{market_data.dollar_volume_method(market_file)}; average through selected pre-release close",
             "start": liquidity_summary["start"].isoformat(), "end": liquidity_summary["end"].isoformat(),
             "observations": liquidity_summary["observations"],
         }
@@ -241,7 +241,7 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
         *value_lines, price_line, release_timestamp_line, "",
         "## Peer comparison", *peer_lines(evidence.get("peers", {})), "",
         "## Liquidity",
-        (f"average daily dollar volume: {money(liquidity[0])}; source: {liquidity[1]}; {liquidity_summary['observations']} observations from {liquidity_summary['start']} through {liquidity_summary['end']} [liquidity: average(daily value traded)]\n"
+        (f"average daily dollar volume: {money(liquidity[0])}; source: {liquidity[1]}; {market_data.dollar_volume_method(market_file)}; {liquidity_summary['observations']} observations from {liquidity_summary['start']} through {liquidity_summary['end']} [liquidity: average(daily value traded)]\n"
          f"purchase size: {'allowed' if 10000 <= liquidity[0] * 0.10 else 'not determined'}; $10,000 project limit against 10% of average daily dollar volume"
          if liquidity else "average daily dollar volume: not known; purchase size: not determined; supply an official LSEG close-and-value-traded export with --market-file."), "",
         "## Judgment", judgment, "", "## Release view", release_view,

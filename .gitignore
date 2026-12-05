@@ -3,5 +3,6 @@
 __pycache__/
 runs/
 assets/local-only/
+ampx3.xlsx
 skills/spinoff-seeker/output/
 *.pyc

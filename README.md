@@ -128,11 +128,29 @@ claim with its line number.
 ```
 
 When an official vendor file has `Date`, `Close`, and `Daily Value Traded` columns, use it only
-from its external location. The worksheet calculates median daily dollar volume and applies the
+from its external location. The worksheet calculates average daily dollar volume and applies the
 $10,000 purchase-size rule; it does not copy the vendor file into the repository.
 
 ```bash
 .venv/bin/python skills/spinoff-worksheet/worksheet.py runs/hona-YYYYMMDDTHHMMSSZ --market-file /path/outside/repo/hona.xlsx
+```
+
+### LSEG Workspace manual export
+
+In LSEG Workspace, create the daily chart/table export for the selected RIC with `Close` and
+`Daily Value Traded`, then export it to XLSX. The desk accepts the normal two-row Workspace
+header: the first row may contain a RIC such as `AMPX.N (TRDPRC_1)` and the second row contains
+`Close`; a second grouped column may contain `Daily Value Traded · NYS`. No Excel edit is needed.
+Values with `K`, `M`, or `B` are converted to whole dollars. The reader selects the last completed
+regular-session close before the saved release timestamp and uses only the prior 20 trading
+observations for average daily dollar volume. It excludes post-release rows. If Daily Value Traded
+is absent but daily share volume exists, it labels `close × daily share volume` as a calculated
+fallback; it never calls that vendor Daily Value Traded.
+
+Keep the proprietary export outside Git, then run:
+
+```bash
+.venv/bin/python one_desk.py AMPX --market-file /path/outside/repo/ampx.xlsx
 ```
 
 Create a seeded copy before testing the refusal. Do not change the original output.

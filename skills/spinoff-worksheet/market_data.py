@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import re
 import statistics
 import zipfile
 from datetime import date, datetime, time, timedelta
@@ -11,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 NS = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 IDENTIFIER_COLUMNS = {"ticker", "ticker symbol", "symbol", "ric", "instrument", "instrument code"}
+LIQUIDITY_LOOKBACK_DAYS = 20
 
 
 def value(text: str) -> float:
@@ -38,6 +40,9 @@ def xlsx_rows(path: Path) -> list[dict[str, str]]:
             column = "".join(letter for letter in cell.attrib["r"] if letter.isalpha())
             item = cell.find("x:v", NS)
             raw = item.text if item is not None and item.text else ""
+            if cell.attrib.get("t") in {"str", "inlineStr"}:
+                inline = "".join(node.text or "" for node in cell.findall(".//x:t", NS))
+                raw = inline or raw
             record[column] = shared[int(raw)] if cell.attrib.get("t") == "s" and raw else raw
         raw_rows.append(record)
     for index, row in enumerate(raw_rows):
@@ -45,6 +50,15 @@ def xlsx_rows(path: Path) -> list[dict[str, str]]:
         normalized = {item.lower() for item in headers.values()}
         if any("date" in item for item in normalized) and "close" in normalized:
             return [{headers[column]: data.get(column, "") for column in headers if headers[column]} for data in raw_rows[index + 1:]]
+        # LSEG Workspace chart exports have a two-row header: the RIC/field group
+        # is on row one and the field label is on row two.
+        if index + 1 < len(raw_rows):
+            second = raw_rows[index + 1]
+            combined = {column: " ".join(part for part in (headers.get(column, ""), second.get(column, "").strip()) if part).strip()
+                        for column in set(headers) | set(second)}
+            names = {item.lower() for item in combined.values()}
+            if any("date" == item or item.endswith(" date") for item in names) and any("close" in item for item in names):
+                return [{combined[column]: data.get(column, "") for column in combined if combined[column]} for data in raw_rows[index + 2:]]
     return []
 
 
@@ -55,6 +69,16 @@ def rows(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(handle))
 
 
+def dollar_volume_method(path: Path) -> str:
+    """Describe the supplied field; never call close-times-volume vendor DVT."""
+    headers = {key.strip().lower() for row in rows(path)[:1] for key in row if key}
+    if any("daily value traded" in key or "turnover" in key for key in headers):
+        return "Daily Value Traded"
+    if any(key == "volume" or key.endswith(" volume") for key in headers):
+        return "calculated close × daily share volume fallback"
+    return "not available"
+
+
 def parsed_date(text: str) -> date:
     try: return date.fromisoformat(text.replace("T00:00:00.000Z", ""))
     except ValueError: return (datetime(1899, 12, 30) + timedelta(days=float(text))).date()
@@ -62,7 +86,7 @@ def parsed_date(text: str) -> date:
 
 def matches_ticker(identifier: str, ticker: str) -> bool:
     identifier = identifier.strip().upper()
-    return identifier in {ticker.upper(), f"{ticker.upper()}.O"}
+    return identifier == ticker.upper() or identifier.startswith(f"{ticker.upper()}.")
 
 
 def daily_data(path: Path, ticker: str) -> list[tuple[date, float, float | None]]:
@@ -73,12 +97,14 @@ def daily_data(path: Path, ticker: str) -> list[tuple[date, float, float | None]
         normalized = {key.strip().lower(): str(item or "").strip() for key, item in row.items() if key}
         identifier = next((item for key, item in normalized.items() if key in IDENTIFIER_COLUMNS), "")
         if not identifier:
+            identifier = next((match.group(1) for key in normalized for match in [re.search(r"\b([A-Z]{1,6})\.[A-Z]+\b", key.upper())] if match), "")
+        if not identifier:
             raise ValueError("Market-data file needs a ticker, RIC, symbol, or instrument column.")
         if not matches_ticker(identifier, ticker):
             continue
         identifiers.add(identifier.upper())
         date_text = next((item for key, item in normalized.items() if key in {"date", "exchange date"} or key.endswith(" date")), "")
-        close_text = next((item for key, item in normalized.items() if key == "close"), "")
+        close_text = next((item for key, item in normalized.items() if key == "close" or key.endswith(" close")), "")
         traded_text = next((item for key, item in normalized.items() if "daily value traded" in key or "turnover" in key), "")
         volume_text = next((item for key, item in normalized.items() if key == "volume" or key.endswith(" volume")), "")
         try:
@@ -108,7 +134,9 @@ def last_close_before(path: Path, ticker: str, release_time: datetime) -> tuple[
     return usable[-1] if usable else None
 
 
-def average_dollar_volume(path: Path, ticker: str, through: date) -> dict[str, object] | None:
+def average_dollar_volume(path: Path, ticker: str, through: date, lookback: int = LIQUIDITY_LOOKBACK_DAYS) -> dict[str, object] | None:
+    """Average the required last N pre-release trading observations only."""
     usable = [(day, dollars) for day, _, dollars in daily_data(path, ticker) if day <= through and dollars is not None]
+    usable = usable[-lookback:]
     if not usable: return None
     return {"average": statistics.fmean(dollars for _, dollars in usable), "start": usable[0][0], "end": usable[-1][0], "observations": len(usable)}
