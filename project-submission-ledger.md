@@ -2,12 +2,12 @@
 
 Team: Abraham Blaesing, Brody Oliver, and Gabriel DePalma.
 
-This is the final-submission template required by the course. Replace `FINAL_SUBMISSION_COMMIT` only after the documentation is reviewed, committed, and pushed. The course requires GitHub file or tree permalinks that freeze the submitted state.
+This ledger uses the immutable documentation snapshot `19f080cbd5757fa70c38bcc84d56b46335efc43c`, pushed after final review. The course requires GitHub file or tree permalinks that freeze the submitted state.
 
-1. Desk: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/FINAL_SUBMISSION_COMMIT`
-2. Live record: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/FINAL_SUBMISSION_COMMIT/runs/live`
-3. Audits: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/FINAL_SUBMISSION_COMMIT/audits.md`
-4. Product manual: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/FINAL_SUBMISSION_COMMIT/manual.md`
+1. Desk: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/19f080cbd5757fa70c38bcc84d56b46335efc43c`
+2. Live record: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/19f080cbd5757fa70c38bcc84d56b46335efc43c/runs/live`
+3. Audits: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/19f080cbd5757fa70c38bcc84d56b46335efc43c/audits.md`
+4. Product manual: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/19f080cbd5757fa70c38bcc84d56b46335efc43c/manual.md`
 5. Presentation session: confirmed by the team. The session number and date are not recorded in this repository.
 
 ## Current public evidence before the final push
