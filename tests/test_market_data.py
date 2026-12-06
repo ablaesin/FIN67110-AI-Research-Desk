@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -20,6 +21,21 @@ class MarketDataTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         path = Path(folder.name) / "synthetic.csv"
         path.write_text(body, encoding="utf-8")
+        return path
+
+    def xlsx(self, ric: str) -> Path:
+        """Create the two-header-row structure exported by LSEG Workspace."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "lseg-export.xlsx"
+        sheet = f'''<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+<row r="1"><c r="A1" t="str"><v>Date</v></c><c r="B1" t="str"><v>{ric} (TRDPRC_1)</v></c><c r="C1" t="str"><v>{ric} (Fundamental)</v></c></row>
+<row r="2"><c r="A2" t="str"><v></v></c><c r="B2" t="str"><v>Close</v></c><c r="C2" t="str"><v>Daily Value Traded · NYS</v></c></row>
+<row r="3"><c r="A3" t="d"><v>2026-11-09T00:00:00.000Z</v></c><c r="B3"><v>50</v></c><c r="C3" t="str"><v>1.25\u202fM</v></c></row>
+</sheetData></worksheet>'''
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("xl/worksheets/sheet1.xml", sheet)
         return path
 
     def test_pre_market_release_uses_prior_close(self) -> None:
@@ -42,10 +58,28 @@ class MarketDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "multiple matching identifiers"):
             market_data.daily_data(path, "AMPX")
 
+    def test_nyse_lseg_xlsx_ric_is_accepted(self) -> None:
+        path = self.xlsx("KO.N")
+        self.assertEqual(market_data.daily_data(path, "KO"), [(datetime(2026, 11, 9).date(), 50.0, 1_250_000.0)])
+
+    def test_nasdaq_lseg_xlsx_ric_is_accepted(self) -> None:
+        path = self.xlsx("AAPL.O")
+        self.assertEqual(market_data.daily_data(path, "AAPL"), [(datetime(2026, 11, 9).date(), 50.0, 1_250_000.0)])
+
+    def test_similar_but_wrong_ric_base_is_refused(self) -> None:
+        path = self.xlsx("KOO.N")
+        with self.assertRaisesRegex(ValueError, "no rows for KO"):
+            market_data.daily_data(path, "KO")
+
     def test_average_liquidity_is_disclosed(self) -> None:
         path = self.csv("Ticker,Date,Close,Daily Value Traded\nAMPX,2026-11-09,8,80000\nAMPX,2026-11-10,9,100000\n")
         summary = market_data.average_dollar_volume(path, "AMPX", datetime(2026, 11, 10).date())
         self.assertEqual(summary, {"average": 90000.0, "start": datetime(2026, 11, 9).date(), "end": datetime(2026, 11, 10).date(), "observations": 2})
+
+    def test_close_times_volume_remains_the_liquidity_fallback(self) -> None:
+        path = self.csv("RIC,Date,Close,Volume\nKO.N,2026-11-10,50,20000\n")
+        self.assertEqual(market_data.daily_data(path, "KO"), [(datetime(2026, 11, 10).date(), 50.0, 1_000_000.0)])
+        self.assertEqual(market_data.dollar_volume_method(path), "calculated close × daily share volume fallback")
 
     def test_explicit_release_time_beats_sec_acceptance_time(self) -> None:
         release_time, source, fallback = desk.earnings_release_time(

@@ -12,6 +12,7 @@ import json
 # Reviewed U.S. operating-company candidates, grouped by SEC SIC prefix/range.
 # A miss is an honest "not available", not a model-selected peer set.
 PEER_CACHE = {
+    "208": ["PEP", "KDP", "MNST"],
     "283": ["LLY", "MRK", "PFE", "BMY"],
     "357": ["HPQ", "NTAP", "STX", "WDC"],
     "366": ["CSCO", "JNPR", "ANET", "HPE"],

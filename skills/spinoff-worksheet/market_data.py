@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 NS = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 IDENTIFIER_COLUMNS = {"ticker", "ticker symbol", "symbol", "ric", "instrument", "instrument code"}
 LIQUIDITY_LOOKBACK_DAYS = 20
+RIC_IN_HEADER = re.compile(r"(?<![A-Z0-9])([A-Z][A-Z0-9]{0,15}(?:\.[A-Z0-9]{1,10})+)(?![A-Z0-9])")
 
 
 def value(text: str) -> float:
@@ -85,8 +86,26 @@ def parsed_date(text: str) -> date:
 
 
 def matches_ticker(identifier: str, ticker: str) -> bool:
+    """Match a bare ticker or its LSEG RIC without assuming an exchange suffix.
+
+    LSEG uses exchange-specific suffixes (for example, ``KO.N`` and ``AAPL.O``).
+    Compare the complete base symbol instead of accepting a prefix, so a file for
+    KOO.N cannot be used for KO.
+    """
     identifier = identifier.strip().upper()
-    return identifier == ticker.upper() or identifier.startswith(f"{ticker.upper()}.")
+    target = ticker.strip().upper()
+    if identifier == target:
+        return True
+    base, dot, suffix = identifier.partition(".")
+    return bool(dot and base == target and suffix and re.fullmatch(r"[A-Z0-9]{1,10}(?:\.[A-Z0-9]{1,10})*", suffix))
+
+
+def identifier_from_row(normalized: dict[str, str]) -> str:
+    """Read an explicit identifier first, then the RIC embedded in an LSEG header."""
+    explicit = next((item for key, item in normalized.items() if key in IDENTIFIER_COLUMNS), "")
+    if explicit:
+        return explicit
+    return next((match.group(1) for key in normalized for match in [RIC_IN_HEADER.search(key.upper())] if match), "")
 
 
 def daily_data(path: Path, ticker: str) -> list[tuple[date, float, float | None]]:
@@ -95,9 +114,7 @@ def daily_data(path: Path, ticker: str) -> list[tuple[date, float, float | None]
     identifiers: set[str] = set()
     for row in rows(path):
         normalized = {key.strip().lower(): str(item or "").strip() for key, item in row.items() if key}
-        identifier = next((item for key, item in normalized.items() if key in IDENTIFIER_COLUMNS), "")
-        if not identifier:
-            identifier = next((match.group(1) for key in normalized for match in [re.search(r"\b([A-Z]{1,6})\.[A-Z]+\b", key.upper())] if match), "")
+        identifier = identifier_from_row(normalized)
         if not identifier:
             raise ValueError("Market-data file needs a ticker, RIC, symbol, or instrument column.")
         if not matches_ticker(identifier, ticker):
@@ -114,7 +131,7 @@ def daily_data(path: Path, ticker: str) -> list[tuple[date, float, float | None]
         except (ValueError, IndexError):
             continue
     if not identifiers:
-        raise ValueError(f"Market-data file has no rows for {ticker.upper()} or {ticker.upper()}.O.")
+        raise ValueError(f"Market-data file has no rows for {ticker.upper()} or an LSEG RIC whose base symbol is {ticker.upper()}.")
     if len(identifiers) != 1:
         raise ValueError("Market-data file has multiple matching identifiers; provide one unambiguous ticker or RIC series.")
     dates = [day for day, _, _ in data]

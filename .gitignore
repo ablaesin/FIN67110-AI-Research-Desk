@@ -4,5 +4,11 @@ __pycache__/
 runs/
 assets/local-only/
 ampx3.xlsx
+coke.xlsx
+# Proprietary LSEG market-data exports must stay local. Synthetic CSV fixtures are exempt.
+*.xlsx
+*.xls
+*.csv
+!tests/fixtures/*.csv
 skills/spinoff-seeker/output/
 *.pyc

@@ -92,6 +92,7 @@ def main() -> None:
     parser.add_argument("--price-date")
     parser.add_argument("--price-source")
     parser.add_argument("--market-file", type=Path, help="Official LSEG close and Daily Value Traded CSV/XLSX for price and liquidity.")
+    parser.add_argument("--company-name", help="Optional company-name override supplied for a live presentation")
     parser.add_argument("--earnings-release-url")
     parser.add_argument("--sec-acceptance-time")
     parser.add_argument("--replay", type=Path, metavar="RUN", help="Rebuild saved output without network access.")
@@ -124,6 +125,7 @@ def main() -> None:
     print("order: pick → agent team → worksheet → worksheet hook → final-report hook")
     before = set(RUNS.glob(f"{ticker.lower()}-*")); start = time.monotonic()
     command = [sys.executable, str(ROOT / "agent_team.py"), ticker]
+    if args.company_name: command += ["--company-name", args.company_name]
     if args.peers: command += ["--peers", args.peers]
     if args.market_file:
         command += ["--market-file", str(args.market_file)]

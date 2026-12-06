@@ -300,6 +300,7 @@ def main() -> None:
     parser.add_argument("--price-date")
     parser.add_argument("--price-source")
     parser.add_argument("--market-file", type=Path)
+    parser.add_argument("--company-name")
     parser.add_argument("--earnings-release-url")
     parser.add_argument("--sec-acceptance-time")
     parser.add_argument("--verify-only", type=Path)
@@ -360,6 +361,7 @@ def main() -> None:
     desk.load_env()
     before = set(RUNS.glob(f"{args.ticker.lower()}-*"))
     command = [sys.executable, str(ROOT / "desk.py"), args.ticker, "--evidence-only"]
+    if args.company_name: command += ["--company-name", args.company_name]
     if args.peers: command += ["--peers", args.peers]
     if args.market_file:
         command += ["--market-file", str(args.market_file)]

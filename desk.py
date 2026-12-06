@@ -385,6 +385,7 @@ def main() -> None:
     parser.add_argument("--price-date", help="Date of that close, YYYY-MM-DD")
     parser.add_argument("--price-source", help="Declared source for the official close, for example LSEG Workspace export")
     parser.add_argument("--market-file", type=Path, help="Official LSEG CSV/XLSX with one ticker or RIC series, Close, and Daily Value Traded.")
+    parser.add_argument("--company-name", help="Optional company-name override supplied for a live presentation")
     parser.add_argument("--earnings-release-url", help="Optional SEC Exhibit 99.1 URL supplied for a live presentation")
     parser.add_argument("--sec-acceptance-time", help="Optional EDGAR Accepted timestamp supplied for a live presentation")
     output_mode = parser.add_mutually_exclusive_group()
@@ -408,6 +409,8 @@ def main() -> None:
     run_dir.mkdir(parents=True)
     print("Step 1/7: resolve ticker")
     cik, name = resolve_ticker(session, ticker)
+    if args.company_name:
+        name = args.company_name.strip()
     print("Step 2/7: retrieve filing list")
     submissions = get_json(session, f"{SEC_DATA}/submissions/CIK{cik}.json")
     filings = recent_filings(submissions)
