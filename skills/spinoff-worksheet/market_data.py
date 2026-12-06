@@ -14,10 +14,11 @@ NS = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 IDENTIFIER_COLUMNS = {"ticker", "ticker symbol", "symbol", "ric", "instrument", "instrument code"}
 LIQUIDITY_LOOKBACK_DAYS = 20
 RIC_IN_HEADER = re.compile(r"(?<![A-Z0-9])([A-Z][A-Z0-9]{0,15}(?:\.[A-Z0-9]{1,10})+)(?![A-Z0-9])")
+LSEG_FIELD_HEADER = re.compile(r"^\s*([A-Z][A-Z0-9]{0,15}(?:\.[A-Z0-9]{1,10})*)\s+\((?:TRDPRC_1|FUNDAMENTAL)\)", re.I)
 
 
 def value(text: str) -> float:
-    clean = text.replace("\u202f", "").replace(",", "").strip()
+    clean = text.replace("\u202f", "").replace("\u00a0", "").replace("\u2007", "").replace(",", "").strip()
     multiplier = 1
     if clean[-1:].upper() == "K": clean, multiplier = clean[:-1], 1_000
     if clean[-1:].upper() == "M": clean, multiplier = clean[:-1], 1_000_000
@@ -105,7 +106,12 @@ def identifier_from_row(normalized: dict[str, str]) -> str:
     explicit = next((item for key, item in normalized.items() if key in IDENTIFIER_COLUMNS), "")
     if explicit:
         return explicit
-    return next((match.group(1) for key in normalized for match in [RIC_IN_HEADER.search(key.upper())] if match), "")
+    ric = next((match.group(1) for key in normalized for match in [RIC_IN_HEADER.search(key.upper())] if match), "")
+    if ric:
+        return ric
+    # Workspace may label the field group with a bare exchange ticker (KO),
+    # rather than a RIC (KO.N). The grouped field label is still an identifier.
+    return next((match.group(1).upper() for key in normalized for match in [LSEG_FIELD_HEADER.search(key)] if match), "")
 
 
 def daily_data(path: Path, ticker: str) -> list[tuple[date, float, float | None]]:

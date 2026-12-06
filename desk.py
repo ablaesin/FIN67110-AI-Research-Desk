@@ -132,16 +132,28 @@ def filing_directory(cik: str, filing: dict[str, str]) -> str:
     return f"{SEC_ARCHIVES}/{int(cik)}/{accession}"
 
 
+def exhibit_99_1_filename(primary_markup: str, files: list[dict[str, str]]) -> str | None:
+    """Find the actual Exhibit 99.1 link before relying on a vendor filename."""
+    link = re.search(r'<a\b[^>]*\bhref=["\']([^"\']+)["\'][^>]*>\s*(?:<[^>]+>\s*)*Exhibit\s*99[._ -]?1\b', primary_markup, re.I)
+    if link:
+        candidate = link.group(1).split("?")[0]
+        if re.fullmatch(r"[A-Za-z0-9_.-]+\.(?:htm|html)", candidate):
+            return candidate
+    names = [item.get("name", "") for item in files]
+    return next((name for name in names if re.search(r"(?:ex|exhibit)[_-]?99[._-]?1.*\.htm$", name, re.I)), None)
+
+
 def earnings_release(session: requests.Session, cik: str, filings: list[dict[str, str]]) -> tuple[dict[str, str], str, str]:
     """Find the latest 8-K that says Item 2.02 and save its filing text."""
     for filing in filings:
         if filing["form"] != "8-K":
             continue
-        text = plain_text(get_text(session, accession_url(cik, filing)))
+        primary_markup = get_text(session, accession_url(cik, filing))
+        text = plain_text(primary_markup)
         if re.search(r"Item\s*2\.02.{0,90}Results of Operations", text, flags=re.I):
             index = get_json(session, f"{filing_directory(cik, filing)}/index.json")
             files = index.get("directory", {}).get("item", [])
-            exhibit = next((item["name"] for item in files if re.search(r"(?:ex|exhibit)[_-]?99[._-]?1.*\.htm$", item["name"], re.I)), None)
+            exhibit = exhibit_99_1_filename(primary_markup, files)
             if exhibit:
                 url = f"{filing_directory(cik, filing)}/{exhibit}"
                 return filing, plain_text(get_text(session, url)), url

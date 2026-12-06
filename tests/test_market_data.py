@@ -23,16 +23,16 @@ class MarketDataTests(unittest.TestCase):
         path.write_text(body, encoding="utf-8")
         return path
 
-    def xlsx(self, ric: str) -> Path:
+    def xlsx(self, identifier: str, traded: str = "1.25\u202fM") -> Path:
         """Create the two-header-row structure exported by LSEG Workspace."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         path = Path(folder.name) / "lseg-export.xlsx"
         sheet = f'''<?xml version="1.0" encoding="UTF-8"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
-<row r="1"><c r="A1" t="str"><v>Date</v></c><c r="B1" t="str"><v>{ric} (TRDPRC_1)</v></c><c r="C1" t="str"><v>{ric} (Fundamental)</v></c></row>
+<row r="1"><c r="A1" t="str"><v>Date</v></c><c r="B1" t="str"><v>{identifier} (TRDPRC_1)</v></c><c r="C1" t="str"><v>{identifier} (Fundamental)</v></c></row>
 <row r="2"><c r="A2" t="str"><v></v></c><c r="B2" t="str"><v>Close</v></c><c r="C2" t="str"><v>Daily Value Traded · NYS</v></c></row>
-<row r="3"><c r="A3" t="d"><v>2026-11-09T00:00:00.000Z</v></c><c r="B3"><v>50</v></c><c r="C3" t="str"><v>1.25\u202fM</v></c></row>
+<row r="3"><c r="A3" t="d"><v>2026-11-09T00:00:00.000Z</v></c><c r="B3"><v>50</v></c><c r="C3" t="str"><v>{traded}</v></c></row>
 </sheetData></worksheet>'''
         with zipfile.ZipFile(path, "w") as archive:
             archive.writestr("xl/worksheets/sheet1.xml", sheet)
@@ -62,6 +62,10 @@ class MarketDataTests(unittest.TestCase):
         path = self.xlsx("KO.N")
         self.assertEqual(market_data.daily_data(path, "KO"), [(datetime(2026, 11, 9).date(), 50.0, 1_250_000.0)])
 
+    def test_bare_ticker_two_row_lseg_xlsx_is_accepted(self) -> None:
+        path = self.xlsx("KO", "1.25\u00a0M")
+        self.assertEqual(market_data.daily_data(path, "KO"), [(datetime(2026, 11, 9).date(), 50.0, 1_250_000.0)])
+
     def test_nasdaq_lseg_xlsx_ric_is_accepted(self) -> None:
         path = self.xlsx("AAPL.O")
         self.assertEqual(market_data.daily_data(path, "AAPL"), [(datetime(2026, 11, 9).date(), 50.0, 1_250_000.0)])
@@ -89,6 +93,11 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual(release_time.hour, 8)
         self.assertIn("explicit", source)
         self.assertFalse(fallback)
+
+    def test_exhibit_99_1_link_beats_parent_8k_filename(self) -> None:
+        markup = '<a href="a2026q3earningsreleaseex-9.htm">Exhibit 99.1</a>'
+        files = [{"name": "ko-20261027.htm"}, {"name": "a2026q3earningsreleaseex-9.htm"}]
+        self.assertEqual(desk.exhibit_99_1_filename(markup, files), "a2026q3earningsreleaseex-9.htm")
 
 
 if __name__ == "__main__":
