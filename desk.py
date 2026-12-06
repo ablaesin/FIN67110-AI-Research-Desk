@@ -187,6 +187,14 @@ def earnings_release_time(filing: dict[str, str], release_text: str) -> tuple[da
 ANNUAL_TAGS: dict[str, tuple[str, ...]] = {
     "revenue": ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet"),
     "operating_income": ("OperatingIncomeLoss",),
+    # These two facts support a disclosed effective-tax-rate calculation for
+    # after-tax operating income.  They are not substitutes for net income.
+    "income_tax_expense": ("IncomeTaxExpenseBenefit",),
+    "income_before_income_taxes": (
+        "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+        "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
+        "IncomeLossFromContinuingOperationsBeforeIncomeTaxes",
+    ),
     "net_income": ("NetIncomeLoss", "ProfitLoss"),
     "assets": ("Assets",),
     "liabilities": ("Liabilities",),
@@ -466,10 +474,11 @@ def main() -> None:
     ratios = calculated_ratios(numbers)
     diluted_eps = float(numbers.get("diluted_eps", {}).get("value", 0))
     if diluted_eps > 0 and args.price is not None:
-        ratios["trailing_price_to_earnings"] = {
-            "formula": "supplied_price / diluted_eps",
+        ratios["price_to_annual_diluted_eps"] = {
+            "formula": "supplied_price / annual_diluted_eps",
             "value": round(args.price / diluted_eps, 6),
             "price_date": args.price_date,
+            "eps_period_end": numbers["diluted_eps"].get("period_end"),
         }
     revenue_history = annual_revenue_history(facts)
     print("Step 7/7: retrieve peer facts")

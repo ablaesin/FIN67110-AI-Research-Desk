@@ -62,9 +62,9 @@ def required_insight(role: str, evidence: dict[str, Any]) -> str:
         net_income = numbers.get("net_income", {}).get("value")
         if fcf is not None and net_income:
             return f"Insight: Free cash flow was {float(fcf) / float(net_income) * 100:.2f}% of net income, using XBRL `NetCashProvidedByUsedInOperatingActivities`, `PaymentsToAcquirePropertyPlantAndEquipment`, and `NetIncomeLoss`."
-    pe = evidence.get("ratios_calculated_in_code", {}).get("trailing_price_to_earnings", {}).get("value")
+    pe = evidence.get("ratios_calculated_in_code", {}).get("price_to_annual_diluted_eps", {}).get("value")
     if pe is not None:
-        return f"Insight: Trailing P/E was {float(pe):.2f}x, calculated as the supplied price divided by XBRL `EarningsPerShareDiluted`; peer P/E comparison is not provided."
+        return f"Insight: Price divided by annual diluted EPS was {float(pe):.2f}x, calculated as the supplied price divided by XBRL `EarningsPerShareDiluted`; peer P/E comparison is not provided."
     return "Insight: No additional filing-grounded insight is available."
 
 
@@ -165,6 +165,31 @@ def node_manager(state: TeamState) -> dict[str, Any]:
 def route_after_manager(state: TeamState) -> str:
     """The code, not a model, chooses the one permitted retry edge."""
     return state.get("retry_role", "verifier")
+
+
+def peer_operating_margin_comparison(report: str, evidence: dict[str, Any]) -> str:
+    """Add the saved, code-calculated margin comparison without model invention."""
+    target = evidence.get("ratios_calculated_in_code", {}).get("operating_margin", {})
+    target_period = evidence.get("annual_numbers", {}).get("revenue", {}).get("period_end")
+    rows = []
+    if target.get("value") is not None:
+        rows.append(f"{evidence.get('ticker', 'Company').upper()}: {float(target['value']) * 100:.2f}% (FY ended {target_period}; operating income / revenue).")
+    for ticker, peer in sorted(evidence.get("peers", {}).items()):
+        ratio = peer.get("ratios", {}).get("operating_margin", {}) if isinstance(peer, dict) else {}
+        period = peer.get("numbers", {}).get("revenue", {}).get("period_end") if isinstance(peer, dict) else None
+        if ratio.get("value") is not None and period:
+            rows.append(f"{ticker}: {float(ratio['value']) * 100:.2f}% (FY ended {period}; operating income / revenue).")
+    if not rows:
+        return report
+    block = "### Verified peer operating-margin comparison\n" + "\n".join(f"- {row}" for row in rows)
+    marker = re.search(r"(?m)^#+ Future Developments and Strategic Recommendations\s*$", report)
+    if marker:
+        return report[:marker.start()].rstrip() + "\n\n" + block + "\n\n" + report[marker.start():]
+    return report.rstrip() + "\n\n" + block + "\n"
+
+
+def node_peer_comparison(state: TeamState) -> dict[str, Any]:
+    return {"report": peer_operating_margin_comparison(state["report"], state["evidence"])}
 
 
 def retry_task(role: str, output_key: str):
@@ -283,12 +308,13 @@ def build_graph():
     graph.add_node("retry_financial", retry_task("financial_analyst", "financial"))
     graph.add_node("retry_advisor", retry_task("investment_advisor", "advisor"))
     graph.add_node("strategy_manager_retry", call_node("strategy_manager", "report", "Compile exactly these five sections: " + "; ".join(SECTION_NAMES) + ". This is the one allowed repair pass. Preserve three distinct Insight: lines, each tested against the supplied first earnings-release paragraph, and state a measurable valuation trigger in the recommendation. Do not request another retry.", ["research", "financial", "advisor"], "A complete five-part report.", save_name="strategy_manager_retry"))
+    graph.add_node("peer_comparison", node_peer_comparison)
     graph.add_node("verifier", node_verifier)
     graph.add_edge(START, "steps"); graph.add_edge("steps", "research_analyst"); graph.add_edge("research_analyst", "financial_analyst")
     graph.add_edge("financial_analyst", "investment_advisor"); graph.add_edge("investment_advisor", "strategy_manager")
-    graph.add_conditional_edges("strategy_manager", route_after_manager, {"research_analyst": "retry_research", "financial_analyst": "retry_financial", "investment_advisor": "retry_advisor", "verifier": "verifier"})
+    graph.add_conditional_edges("strategy_manager", route_after_manager, {"research_analyst": "retry_research", "financial_analyst": "retry_financial", "investment_advisor": "retry_advisor", "verifier": "peer_comparison"})
     graph.add_edge("retry_research", "strategy_manager_retry"); graph.add_edge("retry_financial", "strategy_manager_retry"); graph.add_edge("retry_advisor", "strategy_manager_retry")
-    graph.add_edge("strategy_manager_retry", "verifier"); graph.add_edge("verifier", END)
+    graph.add_edge("strategy_manager_retry", "peer_comparison"); graph.add_edge("peer_comparison", "verifier"); graph.add_edge("verifier", END)
     return graph.compile()
 
 

@@ -13,6 +13,11 @@ def number(text: str) -> float:
     return float(text.replace("$", "").replace(",", ""))
 
 
+def calculated_value(evidence: dict, key: str) -> float | None:
+    value = evidence.get("worksheet_calculations", {}).get(key)
+    return float(value) if value is not None else None
+
+
 def fail(line_no: int, message: str) -> None:
     print(f"refused: line {line_no}, {message}")
     raise SystemExit(1)
@@ -28,8 +33,13 @@ def verify(path: Path) -> None:
         if marker:
             key = marker.group(1)
             expected = evidence.get("annual_numbers", {}).get(key, {}).get("value")
-            stated = re.search(r":\s*((?:-?\$|\$-?)[\d,]+(?:\.\d+)?)", line)
-            if expected is None or not stated or abs(number(stated.group(1)) - float(expected)) > 0.005:
+            if key == "diluted_weighted_average_shares":
+                stated = re.search(r":\s*([\d,]+)\s+shares\b", line, re.I)
+                stated_value = float(stated.group(1).replace(",", "")) if stated else None
+            else:
+                stated = re.search(r":\s*((?:-?\$|\$-?)[\d,]+(?:\.\d+)?)", line)
+                stated_value = number(stated.group(1)) if stated else None
+            if expected is None or stated_value is None or abs(stated_value - float(expected)) > 0.005:
                 fail(line_no, f"{stated.group(1) if stated else 'amount'} is not {key} in evidence.json")
         if "[price]" in line:
             stated = re.search(r"\$([\d,]+(?:\.\d+)?)", line)
@@ -43,6 +53,11 @@ def verify(path: Path) -> None:
                 fail(line_no, f"{stated.group(0) if stated else 'liquidity'} is not the saved market-data median")
         if "[computed: annual_numbers.net_income + depreciation - annual_numbers.capital_expenditures]" in line:
             fail(line_no, "owner cash flow improperly substitutes net income for after-tax operating income")
+        if "[computed: after_tax_operating_income + annual_numbers.depreciation_and_amortization - annual_numbers.capital_expenditures]" in line:
+            stated = re.search(r":\s*(\$-?[\d,]+|\$?-[\d,]+(?:\.\d+)?)", line)
+            expected = calculated_value(evidence, "owner_cash_flow")
+            if expected is None or not stated or abs(number(stated.group(1)) - expected) > 0.5:
+                fail(line_no, "owner cash flow is not the saved after-tax-operating-income calculation")
         if "[method: low_return=10%]" in line and "10%" not in line:
             fail(line_no, "the low-case rate does not match worksheet-method.md")
         if "[method: middle_return=9%]" in line and "9%" not in line:

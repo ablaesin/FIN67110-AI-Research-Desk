@@ -27,6 +27,19 @@ def money(value: float) -> str:
     return f"-${abs(value):,.0f}" if value < 0 else f"${value:,.0f}"
 
 
+def shares_text(value: float) -> str:
+    """Render a share count as shares, never as a currency amount."""
+    return f"{value:,.0f} shares"
+
+
+def same_annual_filing(*items: dict | None) -> bool:
+    """Use a tax rate only when all reported annual facts come from one filing."""
+    if not all(items):
+        return False
+    keys = ("period_end", "form", "accession")
+    return all(len({item.get(key) for item in items if item}) == 1 for key in keys)
+
+
 def registry_item(ticker: str) -> dict | None:
     for path in sorted(REGISTRY.glob("registry-*.json"), reverse=True):
         for item in json.loads(path.read_text(encoding="utf-8")):
@@ -153,21 +166,33 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
         if not item:
             return f"{label}: not known"
         label_type = "historic" if item.get("form") in {"10-K", "10-12B", "10-12B/A", "10"} else "reported after spin"
-        return f"{label}: {money(float(item['value']))}; {label_type}; {source_line(item)} [claim: annual_numbers.{key}]"
+        value = shares_text(float(item["value"])) if key == "diluted_weighted_average_shares" else money(float(item["value"]))
+        return f"{label}: {value}; {label_type}; {source_line(item)} [claim: annual_numbers.{key}]"
 
-    net = numbers.get("net_income")
     capex = numbers.get("capital_expenditures")
     depreciation_item = numbers.get("depreciation_and_amortization")
     depreciation = float(depreciation_item["value"]) if depreciation_item else None
-    # The project method requires after-tax operating income.  Net income is a
-    # different measure, so do not substitute it merely because it is available.
+    operating_income = numbers.get("operating_income")
+    tax_expense = numbers.get("income_tax_expense")
+    pre_tax_income = numbers.get("income_before_income_taxes")
+    # The project method requires after-tax operating income.  Use the reported
+    # annual effective tax rate only when its inputs and operating income align.
+    # Net income is deliberately never used as a substitute.
+    effective_tax_rate = None
     after_tax_operating_income = None
     owner_cash_flow = None
+    if (same_annual_filing(operating_income, tax_expense, pre_tax_income)
+            and float(pre_tax_income["value"]) > 0
+            and 0 <= float(tax_expense["value"]) <= float(pre_tax_income["value"])):
+        effective_tax_rate = float(tax_expense["value"]) / float(pre_tax_income["value"])
+        after_tax_operating_income = float(operating_income["value"]) * (1 - effective_tax_rate)
+    if after_tax_operating_income is not None and depreciation is not None and capex:
+        owner_cash_flow = after_tax_operating_income + depreciation - float(capex["value"])
     shares_item = numbers.get("diluted_weighted_average_shares")
     shares = float(shares_item["value"]) if shares_item and float(shares_item["value"]) > 0 else None
     historic_owner_cash_flow = None
-    annual_owner_cash_flow = None
-    annual_shares = shares if owner_cash_flow == annual_owner_cash_flow else info.get("historic_shares")
+    annual_owner_cash_flow = owner_cash_flow
+    annual_shares = shares
     values = valuation(annual_owner_cash_flow, annual_shares)
     price_line = "price: not computed; no authorized market close was available" if not price_available else (
         f"price: ${float(price['value']):.2f} on {price['date']}; {price['source']} [price]"
@@ -176,8 +201,22 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
     release_timestamp_line = (f"earnings-release timestamp: {release_timestamp.get('value')}; source: "
                               f"{release_timestamp.get('source', 'not known')}"
                               if release_timestamp else "earnings-release timestamp: not known")
-    ocf_line = ("owner cash flow: not computed; the method requires after-tax operating income, "
-                "and net income is not substituted for that measure.")
+    if owner_cash_flow is None:
+        ocf_line = ("owner cash flow: not computed; the method requires aligned after-tax operating income, "
+                    "depreciation and amortization, and capital expenditures. Net income is not substituted.")
+        after_tax_line = "after-tax operating income: not computed; aligned annual operating income, income tax, and pre-tax income are required."
+    else:
+        after_tax_line = (
+            f"after-tax operating income: {money(after_tax_operating_income)} = {money(float(operating_income['value']))} × "
+            f"(1 - {money(float(tax_expense['value']))} / {money(float(pre_tax_income['value']))}); "
+            f"effective tax rate {effective_tax_rate * 100:.2f}%; [computed: annual_numbers.operating_income * "
+            "(1 - annual_numbers.income_tax_expense / annual_numbers.income_before_income_taxes)]"
+        )
+        ocf_line = (
+            f"owner cash flow: {money(owner_cash_flow)} = {money(after_tax_operating_income)} + {money(depreciation)} - "
+            f"{money(float(capex['value']))}; [computed: after_tax_operating_income + "
+            "annual_numbers.depreciation_and_amortization - annual_numbers.capital_expenditures]"
+        )
     if values is None:
         value_lines = ["low case: not computed", "middle case: not computed", "price against low case: not computed"]
     else:
@@ -190,6 +229,9 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
         evidence["information_statement"] = info
     evidence["worksheet_calculations"] = {
         "historic_owner_cash_flow": historic_owner_cash_flow,
+        "effective_tax_rate": effective_tax_rate,
+        "after_tax_operating_income": after_tax_operating_income,
+        "owner_cash_flow": owner_cash_flow,
         "low_case_per_share": values["low"] if values else None,
         "middle_case_per_share": values["middle"] if values else None,
         "price_against_low_case": (float(price["value"]) / values["low"] - 1) if values and price_available else None,
@@ -233,10 +275,11 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
         "debt raised and cash to parent: not applicable" if not reg else f"debt raised: {info['debt']}; cash to parent: {info['cash_to_parent']}; exchange notes: {info['exchange_notes']}; Form 10 information statement, Description of Material Indebtedness",
         "parent liabilities and restrictions: not applicable" if not reg else f"parent restrictions: {info['restriction']}; Form 10 information statement, Risk Factors",
         "Form 4 purchases, code P only: not applicable" if not reg else ("Form 4 purchases, code P only: " + "; ".join(purchases) if purchases else "Form 4 purchases, code P only: not known"), "",
-        "## Filing facts", claim("net_income", "net income"), claim("capital_expenditures", "capital expenditures"),
+        "## Filing facts", claim("operating_income", "operating income"), claim("income_tax_expense", "income tax expense"),
+        claim("income_before_income_taxes", "income before income taxes"), claim("capital_expenditures", "capital expenditures"),
         claim("liabilities", "liabilities"), claim("cash_from_operations", "cash from operations"),
         claim("depreciation_and_amortization", "depreciation and amortization"), claim("diluted_weighted_average_shares", "diluted weighted-average shares"), "",
-        "## Owner cash flow and value", ocf_line,
+        "## Owner cash flow and value", after_tax_line, ocf_line,
         (f"historical owner cash flow: {money(historic_owner_cash_flow)} = {money(info['historic_net_income'])} + {money(info['historic_depreciation'] + info['historic_amortization'])} - {money(info['historic_capex'])}; historic; Form 10 information statement, Combined Statements of Cash Flows" if historic_owner_cash_flow is not None else "historical owner cash flow: not known"),
         *value_lines, price_line, release_timestamp_line, "",
         "## Peer comparison", *peer_lines(evidence.get("peers", {})), "",
@@ -246,7 +289,7 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
          if liquidity else "average daily dollar volume: not known; purchase size: not determined; supply an official LSEG close-and-value-traded export with --market-file."), "",
         "## Judgment", judgment, "", "## Release view", release_view,
         f"conviction: {conviction}; worksheet-method conviction rule.", "", "## Not known",
-        "- after-tax operating income",
+        *( ["- after-tax operating income"] if after_tax_operating_income is None else []),
         *( ["- depreciation and amortization"] if depreciation is None else []),
         *( ["- reliable share count for valuation"] if shares is None else []),
         *( ["- average daily dollar volume"] if liquidity is None else []),
