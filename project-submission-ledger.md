@@ -19,7 +19,8 @@ This ledger uses the immutable documentation snapshot `19f080cbd5757fa70c38bcc84
 
 ## Before Brightspace upload
 
-- [ ] The final commit is pushed, each placeholder is replaced with its permanent commit hash, and this file is uploaded to Brightspace.
+- [x] The reviewed documentation snapshot is pushed and the ledger contains its permanent commit links.
+- [ ] Upload this ledger to Brightspace.
 
 CPRT manual audit completed: its 11 core claims are 8 Correct, 0 Wrong, 0 Unsupported, and 3 Missing. Separate additional checks are 6 Correct and 2 Unsupported. See `audits.md` for the preserved limits on peer periods, original LSEG evidence, and valuation support.
 
