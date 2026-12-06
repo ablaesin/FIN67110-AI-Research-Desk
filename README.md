@@ -193,3 +193,13 @@ the official close, close date, and close source. It does not publish a site.
 ```bash
 .venv/bin/python lab05_page.py
 ```
+
+## Required public-work disclosure before submission
+
+All three team members have reviewed and agreed with this disclosure.
+
+This is a learning exercise, not financial advice.
+
+AI assistance: Codex and Gemini. I verified the sources myself; the judgments are mine.
+
+Any remaining errors are my own.

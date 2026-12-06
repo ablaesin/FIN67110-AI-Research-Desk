@@ -4,64 +4,110 @@
 
 The client is an investor seeking absolute return. The desk reads the latest 10-K, 10-Q, and earnings-release filing, calculates stated ratios in code, and produces a five-part research report. It is a course project, not investment advice or a trade instruction.
 
+The desk is conservative about missing facts. It keeps unknown values blank, does not substitute net income for after-tax operating income, and separates a supplied LSEG close from SEC facts. Its presentation themes do not change the research pipeline.
+
 ## What the desk does
 
-`one_desk.py` runs a fixed sequence: it accepts a supplied ticker, or a spinoff seeker result; runs the agent team; produces the worksheet; runs the worksheet hook; produces the final report; and runs the final-report hook. The report starts with the filing accession numbers it used. Each saved run includes the input evidence, filing text, role outputs, verified report, worksheet, and final report.
+`one_desk.py` accepts a ticker or a seeker result, runs the four-role team, produces a worksheet, runs the worksheet hook, produces the joined report, and runs the final-report hook. The report starts with the filings it read. Each run saves filing text, evidence, node outputs, the worksheet, and the final report.
 
-The desk can report filing-supported historical results, code-calculated ratios, a supplied official close, and a worksheet view when the required worksheet facts exist. It does not claim that a company will outperform, that a factor is validated, or that a report is a recommendation to buy or sell a security.
+```mermaid
+flowchart LR
+    A[Ticker or seeker result] --> B[SEC filings and XBRL evidence]
+    B --> C[Research Analyst]
+    C --> D[Financial Analyst]
+    D --> E[Investment Advisor]
+    E --> F[Strategy Manager]
+    F --> G[Verifier]
+    G --> H[Evidence and verified report]
+    H --> I[Worksheet]
+    I --> J[Worksheet hook]
+    J --> K[Joined final report]
+    K --> L[Final-report hook]
+```
+
+The code fixes the sequence and stores the evidence. Gemini roles write only from assigned state. The worksheet calculates its figures in code. A supplied official close remains source- and date-labelled. The LSEG reader validates the ticker or RIC and uses the last pre-release regular-session close plus the preceding 20 sessions for liquidity.
 
 ## Live record
 
-| Week | Company | Release filing | Accepted time | Commit time | Result |
-|---|---|---|---|---|---|
-| 4 | TDG | 8-K `0001260221-26-000073`, Exhibit 99.1 | Nov. 10, 2026, 6:32:12 AM Eastern | Nov. 11, 2026, 1:30:00 PM Eastern | The release was filed in Week 4. The report and its record were committed in Week 4. |
-| 4 | AMPX | 8-K `0001899287-26-000069`, Exhibit 99.1 | Nov. 10, 2026, 4:28:59 PM Eastern | Nov. 11, 2026, 1:38:24 PM Eastern | The report was committed within 24 hours of acceptance. |
-| 5 | WMT | 8-K `0000104169-26-000168`, Exhibit 99.1 | Nov. 19, 2026, 6:58:52 AM Eastern | Nov. 19, 2026, 9:07:40 AM Eastern | The report was committed 2 hours, 8 minutes, and 48 seconds after acceptance. |
-| 7 | CPRT | 8-K `0001193125-26-482831`, Exhibit 99.1 | Dec. 1, 2026, 6:30:40 AM Eastern | Dec. 1, 2026, 9:03:49 AM Eastern | The LSEG-source report was committed 2 hours, 33 minutes, and 9 seconds after acceptance. |
+| Week | Company and original artifact | Release filing and accepted time | Commit time | Inside 24 hours? |
+|---|---|---|---|---|
+| 4 | [AMPX verified report](https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/6d2a5960749e/runs/ampx-20261111T183626Z/verified_report.md) | 8-K `0001899287-26-000069`, Exhibit 99.1; Nov. 10, 2026, 4:28:59 PM Eastern | Nov. 11, 2026, 1:38:24 PM Eastern | Yes, 21 hours, 9 minutes, 25 seconds. |
+| 4 | TDG, supplemental record | 8-K `0001260221-26-000073`, Exhibit 99.1; Nov. 10, 2026, 6:32:12 AM Eastern | Nov. 11, 2026, 1:30:00 PM Eastern | No, 30 hours, 57 minutes, 48 seconds. It does not count toward the gate. |
+| 5 | [WMT final report](https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/ca052931b6e1/runs/live/wmt-20261119T140341Z/final_report.md) | 8-K `0000104169-26-000168`, Exhibit 99.1; Nov. 19, 2026, 6:58:52 AM Eastern | Nov. 19, 2026, 9:07:40 AM Eastern | Yes, 2 hours, 8 minutes, 48 seconds. |
+| 7 | [CPRT final report](https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/416c231f0a74/runs/live/cprt-20261201T140302Z/final_report.md) | 8-K `0001193125-26-482831`, Exhibit 99.1; Dec. 1, 2026, 6:30:40 AM Eastern | Dec. 1, 2026, 9:03:49 AM Eastern | Yes, 2 hours, 33 minutes, 9 seconds. |
 
-The Week 6 Thanksgiving exception applies. The corrected CPRT run is `runs/live/cprt-20261201T140302Z/`. It uses the LSEG Workspace `CPRT.O` Summary of Value PDF for its $31.95 prior close. The PDF has no Daily Value Traded field, so the report states that liquidity is not known.
+AMPX, WMT, and CPRT are the three qualifying live weeks. Week 6 is the Thanksgiving exception. The corrected CPRT report uses the LSEG Workspace `CPRT.O` Summary of Value PDF for its $31.95 prior close. That PDF has no Daily Value Traded field, so the worksheet reports liquidity as not known.
 
-## Client comparison
+## Audits
 
-| Report | Filing-supported result | Client-use limit |
-|---|---|---|
-| WMT | The worksheet has a $127.36 official close and marks the $10,000 purchase-size rule as allowed. It does not calculate an owner-cash-flow value because after-tax operating income is not available. | No price view is stated. The report is not a trade signal. |
-| TDG | The worksheet calculates a $601.59 middle case and a $395.49 low case against a $1,218.85 supplied pre-release close. It lacks median daily dollar volume. | The worksheet states “less than price,” but its liquidity requirement is not met. It is not an actionable client decision. |
+The two selected reports are WMT and CPRT because both are original, qualifying live reports with their named filings and saved evidence. WMT's hand-audit table records **0 errors** and **6 missing** claims. CPRT's 11 core claims record **8 Correct, 0 Wrong, 0 Unsupported, and 3 Missing**. The eight stated numerical claims were accurate. The three Missing marks are required-claim coverage failures: annual GAAP diluted EPS, return on average equity, and debt to equity were available from the named 10-K but absent from the original report. Separate additional CPRT checks record **6 Correct and 2 Unsupported**: the unsupported items are the unavailable original LSEG price evidence and the insufficiently supported Buy valuation rationale. The peer-margin arithmetic is correct, but its peer fiscal years differ from CPRT's. TDG remains in [audits.md](audits.md) as supplemental filing-review work because it missed the 24-hour window.
 
-## Workflow controls
+The audit method uses the course's 11 fixed claims, then every other Financial Analyst number, the five-part template, and the recommendation. A verifier mark is not a student audit mark.
 
-| Stage | Fixed code owner | Saved evidence | Control and limit |
+## What the desk told the client and what happened afterward
+
+| Qualifying report | Report and worksheet view | Subsequent result | Status |
 |---|---|---|---|
-| Filing collection and ratios | `desk.py` | `evidence.json`, saved 10-K, 10-Q, and earnings-release text | Code, not a model, chooses the filings and calculates ratios. A supplied close is outside SEC filings and retains its source and date. |
-| Four-role research team | `agent_team.py` | Node inputs and outputs, `report.md`, `verified_report.md` | The fixed order ends with the Verifier. The Manager can make only its coded repair pass. Verification does not make an unsupported claim true. |
-| Spinoff screen | `skills/spinoff-seeker/seeker.py` | Dated registry and screen | Factors are pre-registered, equal-weight hypotheses. Unknown material facts stay blank; the screen is not a recommendation. |
-| Worksheet and joined report | `one_desk.py` and `skills/spinoff-worksheet/` | `worksheet.md`, hook output, `final_report.md` | The worksheet hook refuses changed marked amounts. The final-report hook guards the joined report. A model cannot skip a stage. |
+| AMPX | Buy recommendation; worksheet view not computed because after-tax operating income was unavailable. | No common post-report close series is saved. | Not evaluated. |
+| WMT | Hold recommendation; worksheet view not computed because after-tax operating income was unavailable. | No common post-report close series is saved. | Not evaluated. |
+| CPRT | Buy recommendation; worksheet view not computed because after-tax operating income and daily dollar volume were unavailable. | No common post-report close series is saved. | Not evaluated. |
 
-## Validation record
-
-| Check | Evidence | Current result | Limit |
+| Outcome measure | Result | Base rate | Limit |
 |---|---|---|---|
-| README run | `audits.md`, fresh-clone record | The documented command verified the saved CPRT run after local environment setup. | A team member who did not write the README must independently repeat and attest to the fresh-clone run before final project submission. |
-| Filing audit | `audits.md` | WMT and TDG audits show 0 Wrong or Unsupported claims. | WMT has 6 Missing claims and TDG has 8; an omitted claim is not treated as available. |
-| Verifier error seeds | `runs/cost-*` and `runs/nflx-20261203T132559Z-seeded-*` | The EPS/P-E dependency seed and the invented-growth seed are marked Wrong. | The verifier only covers recognizable claims with saved evidence and coded checks. |
-| Live record | `runs/live/` and the table above | TDG, WMT, and CPRT have saved filing evidence, reports, worksheets, and final reports. | The live record demonstrates process timing; it does not show investment performance. |
+| Hit rate | Not determined: 0 evaluable reports of 3 qualifying reports. | Not determined: no common return series or evaluation horizon is saved. | `hit_rate.py` requires an external closes CSV. We do not infer returns from isolated pre-release closes. |
+
+Three reports, one missed Week 4 report, and no shared post-report price series cannot establish a strategy, a base rate, or investment skill. The live record tests timely, honest reporting. It does not validate recommendations.
+
+## Controls, testing, and limits
+
+| Stage | Fixed owner | Saved evidence | Control and limit |
+|---|---|---|---|
+| Filing collection and ratios | `desk.py` | `evidence.json`, saved 10-K, 10-Q, and release text | Code selects date-aligned annual facts and calculates ratios. |
+| Four-role team | `agent_team.py` | Node inputs, `report.md`, `verified_report.md` | The verifier runs after the fixed role order. Verification does not make an unsupported claim true. |
+| Spinoff screen | `skills/spinoff-seeker/` | Dated registry and screen | Factors are pre-registered. Unknown material facts stay blank. |
+| Worksheet and joined report | `one_desk.py`, `skills/spinoff-worksheet/` | `worksheet.md`, `final_report.md` | The worksheet and final-report hooks reject changed marked claims. A model cannot skip a stage. |
+| Market data | `market_data.py` | User-supplied external LSEG export or PDF source | The reader rejects an unmatched ticker, duplicate dates, or absent pre-release close. It does not copy proprietary exports into Git. |
+
+The worksheet method requires after-tax operating income plus depreciation and amortization minus capital expenditures. Where that input is not supported, owner cash flow and low and middle cases stay not computed. The $10,000 purchase-size rule needs reliable liquidity. A price alone is not sufficient.
+
+## Decision log and join review
+
+The main decisions are recorded in [decision-log.md](decision-log.md). The team learned that a verifier needs a direct number-period-definition check, that an LSEG source must be separate from SEC facts, and that a worksheet must leave a value uncomputed when required inputs are absent. Seeded P/E and invented-growth errors were marked Wrong. The team would not delegate filing selection, period alignment, or missing-input decisions to a model.
+
+The three-column review is in [lab09-three-column.md](lab09-three-column.md). For the partner-selected NVDA case, the join preserved filing-backed annual facts, added the worksheet view, official close, liquidity result, and spinoff fields marked not applicable. It corrected an over-specific Groq date to December 2025 and kept a stale capital-expenditure fact out of the valuation. `Same` means the component and joined reports match, not that an unreviewed claim is supported.
 
 ## Roles and contributions
 
-Each statement below must be replaced or confirmed by its named member in that member's own words before submission.
+The following first-person contribution statements were reviewed and approved by their named
+members. They are based on the documented contribution statements and repository history.
 
-| Member | Contribution statement |
-|---|---|
-| Abraham Blaesing | I built the seeker and official-close reader, ran and recorded live reports, and maintained the filing-grounded workflow and its tests. |
-| Brody Oliver | I reviewed the factor file and seeker output, recomputed factor points, and completed the NVDA and CRWV three-column filing comparison. |
-| Gabriel DePalma | I checked the Honeywell and BioStem filing examples, audited the WMT release and timing record, and reviewed the live-record evidence. |
+**Abraham Blaesing:** I built the seeker and official-close reader, ran and
+recorded the live reports, and maintained the filing-grounded workflow and its tests. I also kept
+the research process tied to saved SEC evidence and the specified market-data source.
 
-## Evidence, audits, and limits
+**Brody Oliver:** I reviewed the factor file and seeker output, recomputed
+factor points, and completed the NVDA and CRWV three-column filing comparisons. I also completed
+the documented fresh-clone run on December 1 and verified the saved Copart run from the README.
 
-The two live-report audits are in [audits.md](audits.md). The reports they audit are `runs/live/wmt-20261119T140341Z/final_report.md` and `runs/live/tdg-20261117T150004Z/final_report.md`. The audit marks show that both reports omit some of the course's eleven core claims. A low error count does not make the omitted claims available.
+**Gabriel DePalma:** I checked the Honeywell and BioStem filing examples,
+audited the WMT release and timing record, and reviewed the live-record evidence. I focused on
+whether the saved filings and timing documentation supported what the project reports.
 
-The spinoff factor file is a pre-registered, equal-weight hypothesis. It is not a validated strategy. Missing material facts remain unknown; the seeker does not estimate them. The worksheet does not substitute net income for after-tax operating income.
+## Final project checks still owned by the team
 
-## Run and verification
+- The team must create the final permanent-link ledger after the final commit is pushed and submit it to Brightspace.
+- Each member must complete the live UI presentation question and the individual Brightspace peer evaluation.
 
-Use the commands in [README.md](README.md). A fresh-clone test record belongs at the top of `audits.md`. The record must name the team member who ran it and say whether that member needed help. It must not claim a teammate test until it occurs.
+Checkpoints 3 and 4 were submitted to Brightspace, as confirmed by the team. The presentation
+date and session number remain pending because they are not recorded in this repository.
+
+## Required public-work disclosure before submission
+
+All three team members have reviewed and agreed with this disclosure. It remains in the public
+deliverables for the final submission.
+
+This is a learning exercise, not financial advice.
+
+AI assistance: Codex and Gemini. I verified the sources myself; the judgments are mine.
+
+Any remaining errors are my own.

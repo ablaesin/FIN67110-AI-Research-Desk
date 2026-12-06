@@ -8,5 +8,14 @@
 | 2026-11-17 | Add a filing-grounded worksheet and a refusal hook. | `skills/spinoff-worksheet/worksheet.py` calculates values; `worksheet_hook.py` refuses altered marked claims. | A view is not computed when required facts are absent. |
 | 2026-11-17 | Join the seeker, agent team, worksheet, and hooks in fixed code order. | `one_desk.py`; the diagram is in `lab08/desk-diagram.md`. | A model does not select or skip a workflow step. |
 | 2026-11-19 | Record WMT as the Week 5 live report. | 8-K `0000104169-26-000168` was accepted at 6:58:52 AM Eastern; the repository commit is 9:07:40 AM Eastern. | This is one live report, not evidence of investment performance. |
-| 2026-12-01 | Audit WMT and TDG using the course's eleven fixed claims. | `audits.md` records 0 errors; WMT has 6 missing claims and TDG has 8. | The fresh-clone test is still pending. |
+| 2026-12-01 | Audit WMT and CPRT using the course's eleven fixed claims. | `audits.md` records WMT with 0 errors and 6 missing claims; CPRT with 8 Correct, 0 Wrong, 0 Unsupported, and 3 Missing core claims. | TDG is retained as supplemental work because it missed the 24-hour window. CPRT's separate additional checks record 6 Correct and 2 Unsupported. |
+| 2026-12-01 | Record the fresh-clone README test as Brody Oliver's independent run. | Brody, who did not write the README, ran the documented command on a new clone and produced the saved Copart verified report. | Brody confirmed that he completed the test without assistance. |
 | 2026-12-01 | Record CPRT as the Week 7 live report. | Item 2.02 8-K `0001193125-26-482831`, Exhibit 99.1, was accepted at 6:30:40 AM Eastern. The corrected LSEG-source run is commit `416c231`, at 9:03:49 AM Eastern. | The LSEG Summary of Value PDF has no Daily Value Traded field, so the worksheet has no liquidity result. |
+
+## Required public-work disclosure before submission
+
+This is a learning exercise, not financial advice.
+
+AI assistance: Codex and Gemini. I verified the sources myself; the judgments are mine.
+
+Any remaining errors are my own.

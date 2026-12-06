@@ -10,4 +10,5 @@ The submitted commit contains:
 4. [Live record](runs/live): saved live-run folders and final reports.
 5. [Audits](audits.md): the README-run record and two filing audits.
 
-Before submitting, replace the three bracketed role statements in `manual.md` with the named member's own words. Do not claim the fresh-clone check was run by a teammate unless that person records the command, date, whether help was needed, and result in `audits.md`.
+The three named members have confirmed their contribution statements in `manual.md`. Brody Oliver's
+fresh-clone record in `audits.md` names the command, date, result, and that he needed no assistance.
