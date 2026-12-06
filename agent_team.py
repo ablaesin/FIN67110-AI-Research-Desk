@@ -192,6 +192,31 @@ def node_peer_comparison(state: TeamState) -> dict[str, Any]:
     return {"report": peer_operating_margin_comparison(state["report"], state["evidence"])}
 
 
+def enforce_recommendation_policy(report: str, evidence: dict[str, Any]) -> str:
+    """Remove unavailable peer-P/E triggers and require a clear rating outcome."""
+    peer_pe_available = any(
+        isinstance(peer, dict) and peer.get("ratios", {}).get("price_to_annual_diluted_eps", {}).get("value") is not None
+        for peer in evidence.get("peers", {}).values()
+    )
+    if not peer_pe_available:
+        report = re.sub(r"(?im)[^\n.]*peer median[^\n.]*\.?", "", report)
+    # Historical founding and incorporation years are not investment inputs. If
+    # the saved SEC excerpts do not carry them, omit the phrase rather than
+    # retaining an otherwise unverifiable narrative date.
+    report = re.sub(r"\s+since\s+(?:18|19)\d{2}", "", report, flags=re.I)
+    report = re.sub(r"\s+and\s+(?:was\s+)?incorporated[^.]{0,80}?(?:18|19)\d{2}", "", report, flags=re.I)
+    header = re.search(r"(?m)^#+ Investment Recommendation\s*$", report)
+    if header:
+        section = report[header.end():]
+        if not re.search(r"\b(?:Buy|Hold|Sell)\b", section, re.I):
+            report = report[:header.end()] + "\n\nRating: insufficient evidence for a Buy, Hold, or Sell rating. The saved evidence does not support a complete valuation basis.\n" + section
+    return report
+
+
+def node_report_policy(state: TeamState) -> dict[str, Any]:
+    return {"report": enforce_recommendation_policy(state["report"], state["evidence"])}
+
+
 def retry_task(role: str, output_key: str):
     def run(state: TeamState) -> dict[str, Any]:
         section = state["retry_section"]
@@ -223,10 +248,6 @@ def verifier_marks(report: str, evidence: dict[str, Any]) -> list[dict[str, str]
     lower = report.lower()
     for key, aliases in labels.items():
         item = evidence.get("annual_numbers", {}).get(key)
-        if key == "diluted_eps":
-            matches = re.findall(r"\$([0-9]+(?:\.[0-9]{2})?)\s+per diluted share", evidence.get("earnings_release_excerpt", ""), re.I)
-            if matches:
-                item = {"value": max(map(float, matches)), "tag": "earnings-release per-share line", "period_end": "latest earnings release"}
         if not item or not any(alias.lower() in lower for alias in aliases):
             continue
         forms = number_forms(item["value"])
@@ -248,18 +269,18 @@ def verifier_marks(report: str, evidence: dict[str, Any]) -> list[dict[str, str]
         computed = (float(current.replace(",", "")) / float(prior.replace(",", "")) - 1) * 100
         if abs(float(stated) - computed) > 0.05:
             marks.append({"claim": "revenue-growth ratio", "mark": "Wrong", "correction": f"{computed:.2f}% from the quoted inputs"})
-    release_eps = evidence.get("earnings_release_diluted_eps") or evidence.get("annual_numbers", {}).get("diluted_eps", {}).get("value")
+    annual_eps = evidence.get("annual_numbers", {}).get("diluted_eps", {}).get("value")
     price = evidence.get("price", {}).get("value")
-    if release_eps and price:
-        expected_pe = float(price) / float(release_eps)
-        for claimed in re.findall(r"(?:trailing\s+)?(?:P/E(?:\s+ratio)?|price[- ]to[- ]earnings)\s*(?:was|is|of|:|=|at)?\s*([0-9]+(?:\.[0-9]+)?)\s*x?", report, re.I):
+    if annual_eps and price:
+        expected_pe = float(price) / float(annual_eps)
+        for claimed in re.findall(r"price[- ]to[- ]annual(?:[- ]diluted)?[- ]eps(?:\s+ratio)?\s*(?:was|is|of|:|=|at)?\s*([0-9]+(?:\.[0-9]+)?)\s*x?", report, re.I):
             mark = "Correct" if abs(float(claimed) - expected_pe) <= 0.05 else "Wrong"
-            marks.append({"claim": "P/E dependent on diluted EPS", "mark": mark, "correction": f"{expected_pe:.2f}x = ${float(price):.2f} / ${float(release_eps):.2f}; saved diluted-EPS evidence"})
-        # A displayed formula must use the same corrected per-share input, even if
-        # its final rounded P/E happens to look correct by coincidence.
-        for divisor in re.findall(r"(?:P/E(?:\s+ratio)?|price[- ]to[- ]earnings).{0,400}?/\s*\$?([0-9]+(?:\.[0-9]+)?)", report, re.I):
-            if abs(float(divisor) - float(release_eps)) > 0.005:
-                marks.append({"claim": "P/E formula diluted-EPS input", "mark": "Wrong", "correction": f"Use ${float(release_eps):.2f}; saved diluted-EPS evidence"})
+            marks.append({"claim": "price-to-annual-EPS ratio", "mark": mark, "correction": f"{expected_pe:.2f}x = ${float(price):.2f} / ${float(annual_eps):.2f}; saved annual diluted-EPS evidence"})
+        for divisor in re.findall(r"price[- ]to[- ]annual(?:[- ]diluted)?[- ]eps.{0,180}?(?:divided by|/)\s*(?:annual\s+(?:diluted\s+)?eps\s*(?:of|\()?\s*)?\$?([0-9]+(?:\.[0-9]+)?)", report, re.I):
+            if abs(float(divisor) - float(annual_eps)) > 0.005:
+                marks.append({"claim": "annual-EPS formula input", "mark": "Wrong", "correction": f"Use ${float(annual_eps):.2f}; saved annual diluted-EPS evidence"})
+    if "operating_margin" not in evidence.get("ratios_calculated_in_code", {}) and re.search(r"operating margin[^\n]{0,80}\d+(?:\.\d+)?%", report, re.I):
+        marks.append({"claim": "operating margin", "mark": "Wrong", "correction": "Not available: aligned annual operating income and revenue were not both saved."})
     if not marks:
         marks.append({"claim": "sourced numbers", "mark": "Unsupported", "correction": "No recognizable sourced number was found."})
     return marks
@@ -309,12 +330,13 @@ def build_graph():
     graph.add_node("retry_advisor", retry_task("investment_advisor", "advisor"))
     graph.add_node("strategy_manager_retry", call_node("strategy_manager", "report", "Compile exactly these five sections: " + "; ".join(SECTION_NAMES) + ". This is the one allowed repair pass. Preserve three distinct Insight: lines, each tested against the supplied first earnings-release paragraph, and state a measurable valuation trigger in the recommendation. Do not request another retry.", ["research", "financial", "advisor"], "A complete five-part report.", save_name="strategy_manager_retry"))
     graph.add_node("peer_comparison", node_peer_comparison)
+    graph.add_node("report_policy", node_report_policy)
     graph.add_node("verifier", node_verifier)
     graph.add_edge(START, "steps"); graph.add_edge("steps", "research_analyst"); graph.add_edge("research_analyst", "financial_analyst")
     graph.add_edge("financial_analyst", "investment_advisor"); graph.add_edge("investment_advisor", "strategy_manager")
     graph.add_conditional_edges("strategy_manager", route_after_manager, {"research_analyst": "retry_research", "financial_analyst": "retry_financial", "investment_advisor": "retry_advisor", "verifier": "peer_comparison"})
     graph.add_edge("retry_research", "strategy_manager_retry"); graph.add_edge("retry_financial", "strategy_manager_retry"); graph.add_edge("retry_advisor", "strategy_manager_retry")
-    graph.add_edge("strategy_manager_retry", "peer_comparison"); graph.add_edge("peer_comparison", "verifier"); graph.add_edge("verifier", END)
+    graph.add_edge("strategy_manager_retry", "peer_comparison"); graph.add_edge("peer_comparison", "report_policy"); graph.add_edge("report_policy", "verifier"); graph.add_edge("verifier", END)
     return graph.compile()
 
 

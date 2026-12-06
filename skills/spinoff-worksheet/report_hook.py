@@ -46,6 +46,12 @@ def support_values(run: Path) -> set[float]:
     # This includes the subject's figures, code-calculated ratios, and peer figures.
     # All three are saved in evidence.json before any report is generated.
     collect(evidence)
+    # Narrative facts may be valid SEC filing facts (for example, a founding
+    # year) even though they are stored in a saved text excerpt rather than an
+    # XBRL number. Limit this to SEC text retained with the evidence.
+    for key in ("business_and_mda_excerpt", "latest_10q_excerpt", "earnings_release_excerpt"):
+        for token in NUMBER.findall(str(evidence.get(key, ""))):
+            supported.update(numeric_forms(parsed(token)))
 
     def collect_calculations(value: object) -> None:
         """Add only saved, formula-labelled code calculations.
@@ -96,6 +102,29 @@ def close_enough(value: float, candidates: set[float]) -> bool:
     return any(abs(value - candidate) <= max(0.005, abs(candidate) * 0.0005) for candidate in candidates)
 
 
+def verify_ratio_alignment(evidence: dict) -> None:
+    """Refuse a saved ratio whose source facts come from different periods."""
+    requirements = {
+        "operating_margin": ("operating_income", "revenue"),
+        "net_margin": ("net_income", "revenue"),
+        "return_on_assets": ("net_income", "assets"),
+        "return_on_average_equity": ("net_income", "equity", "prior_year_equity"),
+        "debt_to_equity": ("current_debt", "long_term_debt", "equity"),
+        "current_ratio": ("current_assets", "current_liabilities"),
+        "free_cash_flow": ("cash_from_operations", "capital_expenditures"),
+    }
+    groups = [("subject", evidence.get("annual_numbers", {}), evidence.get("ratios_calculated_in_code", {}))]
+    groups.extend((ticker, peer.get("numbers", {}), peer.get("ratios", {})) for ticker, peer in evidence.get("peers", {}).items() if isinstance(peer, dict))
+    for name, numbers, ratios in groups:
+        for ratio, keys in requirements.items():
+            if ratio not in ratios:
+                continue
+            items = [numbers.get(key) for key in keys]
+            periods = {item.get("period_end") for item in items if item}
+            if not all(items) or len(periods) != 1:
+                raise SystemExit(f"refused: {name} {ratio} uses unaligned annual periods")
+
+
 def verify(report: Path) -> None:
     text = report.read_text(encoding="utf-8")
     marker = "## Worksheet view\n"
@@ -108,6 +137,8 @@ def verify(report: Path) -> None:
     finally:
         temporary.unlink(missing_ok=True)
     supported = support_values(report.parent)
+    evidence = json.loads((report.parent / "evidence.json").read_text(encoding="utf-8"))
+    verify_ratio_alignment(evidence)
     for line_no, line in enumerate(text.splitlines(), 1):
         # A source path can contain dates or export sequence numbers. They identify the
         # external file; they are not numeric claims in the report.

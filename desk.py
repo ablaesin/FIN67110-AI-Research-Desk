@@ -114,8 +114,10 @@ def first_filing(filings: list[dict[str, str]], form: str) -> dict[str, str]:
     raise SystemExit(f"No {form} filing was found.")
 
 
-def baseline_filing(filings: list[dict[str, str]]) -> dict[str, str]:
+def baseline_filing(filings: list[dict[str, str]], as_of: str | None = None) -> dict[str, str]:
     """Use the first Form 10 when a newly public spinoff has no 10-K yet."""
+    if as_of:
+        filings = [filing for filing in filings if filing.get("filingDate", "") <= as_of]
     try:
         return first_filing(filings, "10-K")
     except SystemExit:
@@ -218,18 +220,23 @@ def fact_units(facts: dict[str, Any], tag: str) -> list[dict[str, Any]]:
     return [fact for series in units.values() for fact in series]
 
 
-def pick_annual_fact(facts: dict[str, Any], tags: tuple[str, ...]) -> dict[str, Any] | None:
+def pick_annual_fact(facts: dict[str, Any], tags: tuple[str, ...], as_of: str | None = None,
+                     period_end: str | None = None) -> dict[str, Any] | None:
     candidates: list[dict[str, Any]] = []
     for tag in tags:
         for fact in fact_units(facts, tag):
-            if fact.get("form") in {"10-K", "10-12B", "10-12B/A", "10"} and fact.get("fp") == "FY":
+            if (fact.get("form") in {"10-K", "10-12B", "10-12B/A", "10"} and fact.get("fp") == "FY"
+                    and (not as_of or fact.get("filed", "") <= as_of)
+                    and (not period_end or fact.get("end") == period_end)):
                 candidates.append({**fact, "tag": tag})
     if not candidates:
         # A new spinoff can have a Form 10 and its first 10-Q before its first 10-K.
         # Use the latest, longest reported 10-Q period; do not call it an annual fact.
         for tag in tags:
             for fact in fact_units(facts, tag):
-                if fact.get("form") == "10-Q": candidates.append({**fact, "tag": tag})
+                if (fact.get("form") == "10-Q" and (not as_of or fact.get("filed", "") <= as_of)
+                        and (not period_end or fact.get("end") == period_end)):
+                    candidates.append({**fact, "tag": tag})
         if not candidates: return None
         def reported_period(item: dict[str, Any]) -> int:
             try: return (datetime.fromisoformat(item["end"]) - datetime.fromisoformat(item["start"])).days
@@ -238,8 +245,9 @@ def pick_annual_fact(facts: dict[str, Any], tags: tuple[str, ...]) -> dict[str, 
     return sorted(candidates, key=lambda item: (item.get("end", ""), item.get("filed", "")), reverse=True)[0]
 
 
-def number_record(facts: dict[str, Any], label: str, tags: tuple[str, ...]) -> dict[str, Any] | None:
-    fact = pick_annual_fact(facts, tags)
+def number_record(facts: dict[str, Any], label: str, tags: tuple[str, ...], as_of: str | None = None,
+                  period_end: str | None = None) -> dict[str, Any] | None:
+    fact = pick_annual_fact(facts, tags, as_of=as_of, period_end=period_end)
     if not fact:
         return None
     return {
@@ -254,24 +262,30 @@ def number_record(facts: dict[str, Any], label: str, tags: tuple[str, ...]) -> d
     }
 
 
-def annual_numbers(facts: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def annual_numbers(facts: dict[str, Any], as_of: str | None = None) -> dict[str, dict[str, Any]]:
+    """Return one aligned annual period, available no later than the release date."""
+    anchor = pick_annual_fact(facts, ANNUAL_TAGS["revenue"], as_of=as_of)
+    if not anchor:
+        return {}
     results = {}
     for label, tags in ANNUAL_TAGS.items():
-        record = number_record(facts, label, tags)
+        record = number_record(facts, label, tags, as_of=as_of, period_end=anchor.get("end"))
         if record:
             results[label] = record
     return results
 
 
-def prior_annual_record(facts: dict[str, Any], label: str, tags: tuple[str, ...]) -> dict[str, Any] | None:
+def prior_annual_record(facts: dict[str, Any], label: str, tags: tuple[str, ...], as_of: str | None = None,
+                        current_period_end: str | None = None) -> dict[str, Any] | None:
     """Return the annual fact immediately before the selected current annual fact."""
-    current = pick_annual_fact(facts, tags)
+    current = pick_annual_fact(facts, tags, as_of=as_of, period_end=current_period_end)
     if not current:
         return None
     candidates = []
     for tag in tags:
         for fact in fact_units(facts, tag):
-            if fact.get("form") in {"10-K", "10-12B", "10-12B/A", "10"} and fact.get("fp") == "FY" and fact.get("end", "") < current.get("end", ""):
+            if (fact.get("form") in {"10-K", "10-12B", "10-12B/A", "10"} and fact.get("fp") == "FY"
+                    and fact.get("end", "") < current.get("end", "") and (not as_of or fact.get("filed", "") <= as_of)):
                 candidates.append({**fact, "tag": tag})
     if not candidates:
         return None
@@ -280,8 +294,9 @@ def prior_annual_record(facts: dict[str, Any], label: str, tags: tuple[str, ...]
             "period_end": fact.get("end"), "filed": fact.get("filed"), "accession": fact.get("accn"), "form": fact.get("form")}
 
 
-def add_prior_year_equity(facts: dict[str, Any], numbers: dict[str, dict[str, Any]]) -> None:
-    record = prior_annual_record(facts, "prior-year equity", ANNUAL_TAGS["equity"])
+def add_prior_year_equity(facts: dict[str, Any], numbers: dict[str, dict[str, Any]], as_of: str | None = None) -> None:
+    record = prior_annual_record(facts, "prior-year equity", ANNUAL_TAGS["equity"], as_of=as_of,
+                                 current_period_end=numbers.get("equity", {}).get("period_end"))
     if record:
         numbers["prior_year_equity"] = record
 
@@ -292,15 +307,24 @@ def divide(numerator: float, denominator: float) -> float | None:
 
 def calculated_ratios(numbers: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     value = {key: float(item["value"]) for key, item in numbers.items()}
-    formulas = {
-        "operating_margin": ("operating_income / revenue", divide(value.get("operating_income", 0), value.get("revenue", 0))),
-        "net_margin": ("net_income / revenue", divide(value.get("net_income", 0), value.get("revenue", 0))),
-        "return_on_assets": ("net_income / assets", divide(value.get("net_income", 0), value.get("assets", 0))),
-        "return_on_average_equity": ("net_income / average(equity, prior_year_equity)", divide(value.get("net_income", 0), (value.get("equity", 0) + value.get("prior_year_equity", 0)) / 2)),
-        "debt_to_equity": ("(current_debt + long_term_debt) / equity", divide(value.get("current_debt", 0) + value.get("long_term_debt", 0), value.get("equity", 0))),
-        "current_ratio": ("current_assets / current_liabilities", divide(value.get("current_assets", 0), value.get("current_liabilities", 0))),
-        "free_cash_flow": ("cash_from_operations - capital_expenditures", value.get("cash_from_operations", 0) - value.get("capital_expenditures", 0)),
-    }
+    def aligned(*keys: str) -> bool:
+        items = [numbers.get(key) for key in keys]
+        return all(items) and len({item.get("period_end") for item in items if item}) == 1
+    formulas: dict[str, tuple[str, float | None]] = {}
+    if aligned("operating_income", "revenue"):
+        formulas["operating_margin"] = ("operating_income / revenue", divide(value["operating_income"], value["revenue"]))
+    if aligned("net_income", "revenue"):
+        formulas["net_margin"] = ("net_income / revenue", divide(value["net_income"], value["revenue"]))
+    if aligned("net_income", "assets"):
+        formulas["return_on_assets"] = ("net_income / assets", divide(value["net_income"], value["assets"]))
+    if aligned("net_income", "equity", "prior_year_equity"):
+        formulas["return_on_average_equity"] = ("net_income / average(equity, prior_year_equity)", divide(value["net_income"], (value["equity"] + value["prior_year_equity"]) / 2))
+    if aligned("current_debt", "long_term_debt", "equity"):
+        formulas["debt_to_equity"] = ("(current_debt + long_term_debt) / equity", divide(value["current_debt"] + value["long_term_debt"], value["equity"]))
+    if aligned("current_assets", "current_liabilities"):
+        formulas["current_ratio"] = ("current_assets / current_liabilities", divide(value["current_assets"], value["current_liabilities"]))
+    if aligned("cash_from_operations", "capital_expenditures"):
+        formulas["free_cash_flow"] = ("cash_from_operations - capital_expenditures", value["cash_from_operations"] - value["capital_expenditures"])
     return {name: {"formula": formula, "value": ratio} for name, (formula, ratio) in formulas.items() if ratio is not None}
 
 
@@ -318,11 +342,12 @@ def release_diluted_eps(release_text: str) -> float | None:
     return max(map(float, matches)) if matches else None
 
 
-def annual_revenue_history(facts: dict[str, Any]) -> list[dict[str, Any]]:
+def annual_revenue_history(facts: dict[str, Any], as_of: str | None = None) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for tag in ANNUAL_TAGS["revenue"]:
         for fact in fact_units(facts, tag):
-            if fact.get("form") in {"10-K", "10-12B", "10-12B/A", "10"} and fact.get("fp") == "FY":
+            if (fact.get("form") in {"10-K", "10-12B", "10-12B/A", "10"} and fact.get("fp") == "FY"
+                    and (not as_of or fact.get("filed", "") <= as_of)):
                 rows.append({**fact, "tag": tag})
     unique = {(row.get("end"), row.get("val")): row for row in rows}
     return sorted(unique.values(), key=lambda row: row.get("end", ""), reverse=True)[:2]
@@ -434,16 +459,9 @@ def main() -> None:
     print("Step 2/7: retrieve filing list")
     submissions = get_json(session, f"{SEC_DATA}/submissions/CIK{cik}.json")
     filings = recent_filings(submissions)
-    latest_10k = baseline_filing(filings)
-    latest_10q = first_filing(filings, "10-Q")
-    print(f"Step 3/7: download baseline {latest_10k['form']}")
-    ten_k_text = plain_text(get_text(session, accession_url(cik, latest_10k)))
-    ten_q_text = plain_text(get_text(session, accession_url(cik, latest_10q)))
-    print("Step 4/7: retrieve XBRL facts")
-    facts = get_json(session, f"{SEC_DATA}/api/xbrl/companyfacts/CIK{cik}.json")
-    numbers = annual_numbers(facts)
-    add_prior_year_equity(facts, numbers)
-    print("Step 5/7: find latest earnings release")
+    # Select historical annual facts and filings as they were available when the
+    # earnings release was filed. Later 10-Ks must not leak into release-date work.
+    print("Step 3/7: find latest earnings release")
     release, release_text, release_url = earnings_release(session, cik, filings)
     if args.earnings_release_url:
         supplied = args.earnings_release_url
@@ -451,6 +469,16 @@ def main() -> None:
         if not supplied.startswith("https://www.sec.gov/") or expected not in supplied:
             raise SystemExit("Supplied earnings-release URL must be an SEC Archives URL for the selected ticker.")
         release_url, release_text = supplied, plain_text(get_text(session, supplied))
+    historical_as_of = release.get("filingDate")
+    latest_10k = baseline_filing(filings, as_of=historical_as_of)
+    latest_10q = first_filing([filing for filing in filings if filing.get("filingDate", "") <= historical_as_of], "10-Q")
+    print(f"Step 4/7: download baseline {latest_10k['form']}")
+    ten_k_text = plain_text(get_text(session, accession_url(cik, latest_10k)))
+    ten_q_text = plain_text(get_text(session, accession_url(cik, latest_10q)))
+    print("Step 5/7: retrieve XBRL facts")
+    facts = get_json(session, f"{SEC_DATA}/api/xbrl/companyfacts/CIK{cik}.json")
+    numbers = annual_numbers(facts, as_of=historical_as_of)
+    add_prior_year_equity(facts, numbers, as_of=historical_as_of)
     if args.sec_acceptance_time:
         release["acceptanceDateTime"] = args.sec_acceptance_time
     release_time, release_time_source, release_time_fallback = earnings_release_time(release, release_text)
@@ -480,14 +508,21 @@ def main() -> None:
             "price_date": args.price_date,
             "eps_period_end": numbers["diluted_eps"].get("period_end"),
         }
-    revenue_history = annual_revenue_history(facts)
+    revenue_history = annual_revenue_history(facts, as_of=historical_as_of)
+    if len(revenue_history) >= 2 and float(revenue_history[1].get("val", 0)):
+        ratios["annual_revenue_growth"] = {
+            "formula": "(current_annual_revenue - prior_annual_revenue) / prior_annual_revenue",
+            "value": round(float(revenue_history[0]["val"]) / float(revenue_history[1]["val"]) - 1, 6),
+            "current_period_end": revenue_history[0].get("end"),
+            "prior_period_end": revenue_history[1].get("end"),
+        }
     print("Step 7/7: retrieve peer facts")
     peer_summary: dict[str, Any] = {}
     for peer in peers:
         try:
             peer_cik, _ = resolve_ticker(session, peer)
             peer_facts = get_json(session, f"{SEC_DATA}/api/xbrl/companyfacts/CIK{peer_cik}.json")
-            peer_numbers = annual_numbers(peer_facts)
+            peer_numbers = annual_numbers(peer_facts, as_of=historical_as_of)
             peer_summary[peer] = {"numbers": peer_numbers, "ratios": calculated_ratios(peer_numbers)}
         except Exception as error:  # retain a visible limitation rather than substitute another company
             peer_summary[peer] = {"error": str(error)}
@@ -508,6 +543,7 @@ def main() -> None:
         "price": {"value": args.price, "date": args.price_date, "source": args.price_source,
                   "definition": "last official regular-session close before the earnings-release timestamp"},
         "release_date": release.get("filingDate"),
+        "historical_facts_as_of": historical_as_of,
         "earnings_release_timestamp": {"value": release_time.isoformat(), "source": release_time_source,
                                         "fallback": release_time_fallback},
         "earnings_release_diluted_eps": release_diluted_eps(release_text),

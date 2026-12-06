@@ -1,0 +1,70 @@
+"""Regression tests for aligned annual evidence and report safeguards."""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import agent_team
+import desk
+import peer_selection
+sys.path.insert(0, str(ROOT / "skills" / "spinoff-worksheet"))
+import report_hook
+
+
+def fact(value: float, end: str, filed: str, tag: str) -> dict:
+    return {"val": value, "end": end, "filed": filed, "form": "10-K", "fp": "FY", "accn": "0000000000-00-000001", "tag": tag}
+
+
+class PipelineIntegrityTests(unittest.TestCase):
+    def test_annual_numbers_do_not_mix_fiscal_periods(self) -> None:
+        facts = {"facts": {"us-gaap": {
+            "Revenues": {"units": {"USD": [fact(200, "2025-12-31", "2026-02-01", "Revenues")]}},
+            "OperatingIncomeLoss": {"units": {"USD": [fact(50, "2024-12-31", "2025-02-01", "OperatingIncomeLoss")]}}},}}
+        numbers = desk.annual_numbers(facts, as_of="2026-03-01")
+        self.assertEqual(numbers["revenue"]["period_end"], "2025-12-31")
+        self.assertNotIn("operating_income", numbers)
+        self.assertNotIn("operating_margin", desk.calculated_ratios(numbers))
+
+    def test_as_of_date_excludes_later_annual_filing(self) -> None:
+        facts = {"facts": {"us-gaap": {"Revenues": {"units": {"USD": [
+            fact(100, "2025-08-31", "2025-10-01", "Revenues"),
+            fact(120, "2026-08-30", "2026-10-07", "Revenues"),
+        ]}}}}}
+        numbers = desk.annual_numbers(facts, as_of="2026-09-24")
+        self.assertEqual(numbers["revenue"]["value"], 100)
+        self.assertEqual(numbers["revenue"]["period_end"], "2025-08-31")
+
+    def test_industry_peer_selection_uses_sic_group_not_ticker_exception(self) -> None:
+        peers, rationale = peer_selection.select("UNKNOWN", "3523")
+        self.assertEqual(peers, ["AGCO", "CAT", "CNH"])
+        self.assertIn("industry", rationale["method"])
+        self.assertIn("SEC SIC 3523", rationale["industry_evidence"])
+
+    def test_pe_verifier_does_not_parse_an_unrelated_division(self) -> None:
+        evidence = {"annual_numbers": {"diluted_eps": {"value": 18.50, "tag": "EarningsPerShareDiluted", "period_end": "2025-11-02"}},
+                    "price": {"value": 613.76}, "earnings_release_excerpt": "$20.76 per diluted share",
+                    "ratios_calculated_in_code": {"price_to_annual_diluted_eps": {"value": 33.176216}}}
+        report = "Peer P/E comparison is not provided. Free cash flow was $6,099 / $5,027. Price-to-annual-diluted-EPS ratio is 33.18x, divided by annual diluted EPS $18.50."
+        marks = agent_team.verifier_marks(report, evidence)
+        self.assertFalse(any(mark["claim"] == "annual-EPS formula input" and mark["mark"] == "Wrong" for mark in marks))
+        self.assertFalse(any(mark["claim"] == "diluted EPS" and mark["mark"] == "Wrong" for mark in marks))
+
+    def test_report_policy_removes_unavailable_peer_median_trigger_and_requires_rating(self) -> None:
+        evidence = {"peers": {}}
+        report = "# Investment Recommendation\nThe view changes if the P/E falls to the peer median or below."
+        result = agent_team.enforce_recommendation_policy(report, evidence)
+        self.assertNotIn("peer median", result.lower())
+        self.assertIn("Rating: insufficient evidence", result)
+
+    def test_report_hook_refuses_misaligned_saved_ratio(self) -> None:
+        evidence = {"annual_numbers": {"revenue": {"period_end": "2025-12-31"}, "operating_income": {"period_end": "2024-12-31"}},
+                    "ratios_calculated_in_code": {"operating_margin": {"value": 0.2}}, "peers": {}}
+        with self.assertRaisesRegex(SystemExit, "unaligned annual periods"):
+            report_hook.verify_ratio_alignment(evidence)
+
+
+if __name__ == "__main__":
+    unittest.main()

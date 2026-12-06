@@ -266,8 +266,9 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
     release_view = "view: not computed; an annual owner-cash-flow value is not available."
     if values and price_available:
         direction = "more than price" if values["middle"] > float(price["value"]) else "less than price"
+        valuation_source = source_line(operating_income) if operating_income else "saved aligned annual filing facts"
         release_view = (f"view: {direction}; middle case ${values['middle']:.2f} against price ${float(price['value']):.2f}; "
-                        "Form 10 information statement, Combined Statements of Cash Flows")
+                        f"annual owner-cash-flow inputs from {valuation_source}")
     lines = [
         f"# {ticker} worksheet", "", f"Run: {run_dir.name}", f"Method: {METHOD.relative_to(ROOT)}", "",
         "## Spinoff facts", f"parent: {facts['parent']}; {spinoff}", f"distribution ratio: {facts['ratio']}; {spinoff}",

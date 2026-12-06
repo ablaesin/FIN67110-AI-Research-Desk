@@ -68,8 +68,23 @@ def final_report(run: Path) -> Path:
     if (run / "filings" / "form10_information_statement.txt").exists(): names.append("Form 10 information statement saved with run")
     verified = (run / "verified_report.md").read_text(encoding="utf-8")
     worksheet = (run / "worksheet.md").read_text(encoding="utf-8")
+    calculations = evidence.get("worksheet_calculations", {})
+    price = evidence.get("price", {}).get("value")
+    middle = calculations.get("middle_case_per_share")
+    recommendation = re.search(r"(?ims)^#+ Investment Recommendation\s*$\n(.*?)(?=^#+\s|\Z)", verified)
+    stated_rating = re.search(r"\b(Buy|Hold|Sell)\b", recommendation.group(1) if recommendation else "", re.I)
+    if middle is None or price is None:
+        reconciliation = ("Worksheet valuation reconciliation: No completed owner-cash-flow valuation is available. "
+                          "The report rating, if present, is not valuation-backed; a valuation-based rating remains insufficiently supported.")
+    else:
+        relation = "above" if float(price) > float(middle) else "at or below"
+        reconciliation = (f"Worksheet valuation reconciliation: The saved price of ${float(price):.2f} is {relation} the "
+                          f"middle-case value of ${float(middle):.2f} per share. "
+                          "This worksheet result must be considered with the report rating; it does not by itself establish a Buy, Hold, or Sell rating.")
+    if not stated_rating:
+        reconciliation += " The report does not state a Buy, Hold, or Sell rating because the available evidence is insufficient."
     out = run / "final_report.md"
-    out.write_text("Filings read: " + "; ".join(names) + "\n\n" + verified + "\n\n## Worksheet view\n" + worksheet, encoding="utf-8")
+    out.write_text("Filings read: " + "; ".join(names) + "\n\n" + verified + "\n\n## Worksheet valuation reconciliation\n" + reconciliation + "\n\n## Worksheet view\n" + worksheet, encoding="utf-8")
     return out
 
 

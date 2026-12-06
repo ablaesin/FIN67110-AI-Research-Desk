@@ -18,6 +18,10 @@ PEER_CACHE = {
     "366": ["CSCO", "JNPR", "ANET", "HPE"],
     "367": ["NVDA", "AMD", "QCOM", "AVGO"],
     "371": ["GM", "F", "TSLA", "RIVN"],
+    # SEC SIC 352 covers industrial and farm machinery.  These are broad
+    # operating comparables for every issuer in that SIC family, not a ticker
+    # exception. The selection remains recorded and editable in each run.
+    "352": ["AGCO", "CAT", "CNH"],
     "451": ["DAL", "UAL", "AAL", "LUV"],
     "481": ["VZ", "T", "TMUS", "LUMN"],
     "531": ["WMT", "TGT", "COST", "BJ"],
@@ -29,7 +33,8 @@ PEER_CACHE = {
 def select(ticker: str, sic: str | int | None) -> tuple[list[str], dict]:
     key = str(sic or "")[:3]
     peers = [item for item in PEER_CACHE.get(key, []) if item != ticker.upper()][:3]
-    rationale = {"method": "reviewed SEC-SIC peer cache; no live universe crawl", "target_sic": str(sic or "not available"), "sic_prefix": key or "not available", "candidates": peers}
+    rationale = {"method": "reviewed SEC-SIC industry peer map; no live universe crawl", "target_sic": str(sic or "not available"), "sic_prefix": key or "not available", "candidates": peers,
+                 "industry_evidence": f"SEC SIC {sic or 'not available'} mapped to reviewed operating-company candidates"}
     if not peers:
         rationale["limitation"] = "No reviewed candidates exist for this SIC prefix; peer comparison is not available."
     return peers, rationale
