@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import agent_team
 import desk
+import one_desk
 import peer_selection
 sys.path.insert(0, str(ROOT / "skills" / "spinoff-worksheet"))
 import report_hook
@@ -87,6 +88,29 @@ class PipelineIntegrityTests(unittest.TestCase):
             "# Investment Recommendation\n**Recommendation:** Insufficient Evidence\n"
             "**Rationale:** Annual capital-expenditure evidence is absent, so valuation is incomplete.\n"
         )
+
+    def test_completed_material_downside_requires_a_valuation_reconciled_outcome(self) -> None:
+        evidence = {"price": {"value": 100.0}, "worksheet_calculations": {"low_case_per_share": 40.0, "middle_case_per_share": 60.0}}
+        report = "## Investment Recommendation\n\n**Recommendation: Hold**\n**Rationale:** Profitability is strong.\n"
+        result = one_desk.reconcile_recommendation_with_worksheet(report, evidence)
+        self.assertIn("**Recommendation:** Insufficient Evidence", result)
+        self.assertIn("Market price: $100.00. Low-case valuation: $40.00. Middle-case valuation: $60.00.", result)
+        self.assertIn("material downside evidence", result)
+        report_hook.verify_worksheet_valuation_reconciliation(result, evidence)
+
+    def test_completed_material_upside_does_not_automatically_assign_buy(self) -> None:
+        evidence = {"price": {"value": 100.0}, "worksheet_calculations": {"low_case_per_share": 160.0, "middle_case_per_share": 180.0}}
+        report = "## Investment Recommendation\n\n**Recommendation: Hold**\n**Rationale:** Profitability is strong.\n"
+        result = one_desk.reconcile_recommendation_with_worksheet(report, evidence)
+        self.assertIn("**Recommendation:** Insufficient Evidence", result)
+        self.assertNotIn("**Recommendation:** Buy", result)
+
+    def test_missing_valuation_is_disclosed_without_replacing_the_rating(self) -> None:
+        evidence = {"price": {"value": 100.0}, "worksheet_calculations": {}}
+        report = "## Investment Recommendation\n\n**Recommendation: Hold**\n**Rationale:** Filing evidence supports the operating view.\n"
+        result = one_desk.reconcile_recommendation_with_worksheet(report, evidence)
+        self.assertIn("completed low- and middle-case owner-cash-flow valuation is not available", result)
+        self.assertNotIn("**Recommendation:** Insufficient Evidence", result)
 
     def test_report_hook_accepts_explicitly_decreased_filing_percentage_as_negative(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

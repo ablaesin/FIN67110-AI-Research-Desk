@@ -144,7 +144,7 @@ def verify_recommendation(text: str) -> None:
         section = section[:following.start()]
     rating = re.search(
         r"(?im)^\s*(?:[-*]\s*)?(?:(?:\*\*)?(?:recommendation|rating)(?:\*\*)?\s*:|(?:\*\*)?(?:recommendation|rating)\s*:(?:\*\*)?)?\s*"
-        r"(?:\*\*)?(buy|hold|sell|insufficient\s+evidence)(?:\.)?(?:\*\*)?\b",
+        r"(?:\*\*)?(buy|hold|sell|insufficient\s+evidence)\b(?:\.)?(?:\*\*)?",
         section,
     )
     if not rating:
@@ -156,6 +156,53 @@ def verify_recommendation(text: str) -> None:
     words = re.findall(r"[A-Za-z]{2,}", rationale)
     if len(words) < 5:
         raise SystemExit("refused: final report recommendation has no supporting rationale")
+
+
+def verify_worksheet_valuation_reconciliation(text: str, evidence: dict) -> None:
+    """Require a completed valuation to appear in the actual recommendation.
+
+    A worksheet result cannot force Buy or Sell.  It must, however, be visible
+    in the recommendation and materially inconsistent Hold/Buy/Sell outcomes
+    need a filing-backed explanation or an Insufficient Evidence result.
+    """
+    calculations = evidence.get("worksheet_calculations", {})
+    values = (evidence.get("price", {}).get("value"), calculations.get("low_case_per_share"), calculations.get("middle_case_per_share"))
+    if not all(isinstance(value, (int, float)) for value in values):
+        return
+    heading = re.search(r"(?im)^#{1,6}\s+investment recommendation\s*$", text)
+    if not heading:
+        return
+    level = len(heading.group(0)) - len(heading.group(0).lstrip("#"))
+    section = text[heading.end():]
+    following = re.search(rf"(?m)^#{{1,{level}}}\s+", section)
+    if following:
+        section = section[:following.start()]
+    lower = section.lower()
+    if "worksheet valuation reconciliation" not in lower:
+        raise SystemExit("refused: final report recommendation does not address the completed worksheet valuation")
+    price, low, middle = map(float, values)
+    for value, label in ((price, "market price"), (low, "low-case valuation"), (middle, "middle-case valuation")):
+        if f"${value:.2f}" not in section:
+            raise SystemExit(f"refused: final report recommendation does not state the {label}")
+    rating = re.search(
+        r"(?im)^\s*(?:(?:\*\*)?(?:recommendation|rating):(?:\*\*)?\s*|"
+        r"(?:\*\*)?(?:recommendation|rating)(?:\*\*)?\s*:\s*)(?:\*\*)?"
+        r"(buy|hold|sell|insufficient\s+evidence)\b",
+        section,
+    )
+    if not rating:
+        return
+    outcome = rating.group(1).replace("  ", " ").title()
+    low_gap = (price - low) / price if price else 0.0
+    middle_gap = (price - middle) / price if price else 0.0
+    materially_below = low_gap >= 0.20 and middle_gap >= 0.20
+    materially_above = low_gap <= -0.20 and middle_gap <= -0.20
+    conflicts = (materially_below and outcome in {"Buy", "Hold"}) or (materially_above and outcome in {"Sell", "Hold"})
+    if conflicts:
+        explanation = bool(re.search(r"(?i)(does not (?:capture|reflect)|conservative assumption|valuation limitation|assumption)", section))
+        source = bool(re.search(r"(?i)(SEC|XBRL|filing|earnings release|saved evidence)", section))
+        if not (explanation and source):
+            raise SystemExit("refused: recommendation does not give a filing-backed explanation for its material worksheet valuation conflict")
 
 
 def verify(report: Path) -> None:
@@ -173,6 +220,7 @@ def verify(report: Path) -> None:
     evidence = json.loads((report.parent / "evidence.json").read_text(encoding="utf-8"))
     verify_ratio_alignment(evidence)
     verify_recommendation(text)
+    verify_worksheet_valuation_reconciliation(text, evidence)
     for line_no, line in enumerate(text.splitlines(), 1):
         # A source path can contain dates or export sequence numbers. They identify the
         # external file; they are not numeric claims in the report.

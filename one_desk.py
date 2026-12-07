@@ -59,6 +59,106 @@ def refresh_screen() -> None:
     elapsed("seeker", start)
 
 
+def _recommendation_section(report: str) -> tuple[int, int] | None:
+    """Return the body bounds for the first Investment Recommendation section."""
+    heading = re.search(r"(?im)^#{1,6}\s+investment recommendation\s*$", report)
+    if not heading:
+        return None
+    level = len(heading.group(0)) - len(heading.group(0).lstrip("#"))
+    following = re.search(rf"(?m)^#{{1,{level}}}\s+", report[heading.end():])
+    end = heading.end() + following.start() if following else len(report)
+    return heading.end(), end
+
+
+def _stated_rating(section: str) -> str | None:
+    match = re.search(
+        r"(?im)^\s*(?:[-*]\s*)?(?:(?:\*\*)?(?:recommendation|rating)(?:\*\*)?\s*:|"
+        r"(?:\*\*)?(?:recommendation|rating)\s*:(?:\*\*)?)?\s*"
+        r"(?:\*\*)?(buy|hold|sell|insufficient\s+evidence)\b(?:\.)?(?:\*\*)?",
+        section,
+    )
+    return match.group(1).title() if match else None
+
+
+def _has_explicit_valuation_explanation(section: str) -> bool:
+    """Require the report itself to explain why it departs from both cases.
+
+    A generic statement about profit or cash flow is not a reconciliation.  The
+    report must identify the worksheet valuation and a filing-backed reason why
+    its result should not control the directional rating.
+    """
+    mentions_worksheet = bool(re.search(r"(?i)(worksheet valuation|low[- ]case|middle[- ]case)", section))
+    explains_limit = bool(re.search(r"(?i)(does not (?:capture|reflect)|conservative assumption|valuation limitation|assumption)", section))
+    cites_saved_evidence = bool(re.search(r"(?i)(SEC|XBRL|filing|earnings release|saved evidence)", section))
+    return mentions_worksheet and explains_limit and cites_saved_evidence
+
+
+def reconcile_recommendation_with_worksheet(report: str, evidence: dict) -> str:
+    """Add a deterministic valuation review without changing valuation inputs.
+
+    The agent team finishes before the worksheet exists.  This final desk join is
+    therefore the first point where a recommendation can see both valuation
+    cases.  It never turns a valuation gap directly into Buy or Sell.  If a
+    directional rating does not explain a material gap with saved evidence, the
+    final report states Insufficient Evidence instead.
+    """
+    bounds = _recommendation_section(report)
+    if not bounds:
+        return report
+    start, end = bounds
+    section = report[start:end]
+    if "Worksheet valuation reconciliation" in section:
+        return report
+    heading = re.search(r"(?im)^#{1,6}\s+investment recommendation\s*$", report)
+    subheading = "#" * (len(heading.group(0)) - len(heading.group(0).lstrip("#")) + 1)
+    calculations = evidence.get("worksheet_calculations", {})
+    price = evidence.get("price", {}).get("value")
+    low = calculations.get("low_case_per_share")
+    middle = calculations.get("middle_case_per_share")
+    rating = _stated_rating(section)
+    prefix = ""
+    if not all(isinstance(value, (int, float)) for value in (price, low, middle)):
+        reconciliation = (
+            f"{subheading} Worksheet valuation reconciliation\n"
+            "A completed low- and middle-case owner-cash-flow valuation is not available. "
+            "This is a valuation limitation, so the recommendation does not claim worksheet valuation support."
+        )
+    else:
+        price, low, middle = float(price), float(low), float(middle)
+        low_gap = (price - low) / price if price else 0.0
+        middle_gap = (price - middle) / price if price else 0.0
+        materially_below = low_gap >= 0.20 and middle_gap >= 0.20
+        materially_above = low_gap <= -0.20 and middle_gap <= -0.20
+        if materially_below:
+            relationship = (
+                "Both valuation cases are below the market price. This is material downside evidence."
+            )
+            needs_explanation = rating in {"Buy", "Hold"}
+        elif materially_above:
+            relationship = (
+                "Both valuation cases are above the market price. This is material upside evidence."
+            )
+            needs_explanation = rating in {"Sell", "Hold"}
+        else:
+            relationship = "The two valuation cases do not both differ materially from the market price in the same direction."
+            needs_explanation = False
+        if needs_explanation and not _has_explicit_valuation_explanation(section):
+            prior = rating or "unstated"
+            prefix = (
+                "\n\n**Recommendation:** Insufficient Evidence\n"
+                "**Rationale:** The model-drafted " + prior +
+                " recommendation does not give a filing-backed explanation that reconciles the completed worksheet valuation gap. "
+                "This policy result is not a Buy or Sell conclusion.\n"
+            )
+        reconciliation = (
+            f"{subheading} Worksheet valuation reconciliation\n"
+            f"Market price: ${price:.2f}. Low-case valuation: ${low:.2f}. Middle-case valuation: ${middle:.2f}. "
+            + relationship + " The worksheet informs the recommendation but does not by itself assign Buy, Hold, or Sell."
+        )
+    insertion = prefix + "\n" + reconciliation + "\n"
+    return report[:start] + insertion + report[start:]
+
+
 def final_report(run: Path) -> Path:
     evidence = json.loads((run / "evidence.json").read_text(encoding="utf-8"))
     names = []
@@ -67,12 +167,14 @@ def final_report(run: Path) -> Path:
             names.append(f"{key} {source['accession']}")
     if (run / "filings" / "form10_information_statement.txt").exists(): names.append("Form 10 information statement saved with run")
     verified = (run / "verified_report.md").read_text(encoding="utf-8")
+    verified = re.sub(r"(?i)\btrailing\s+(?:P/?E|price[- ]earnings|diluted\s+EPS)\b", "price-to-annual-diluted-EPS", verified)
+    verified = reconcile_recommendation_with_worksheet(verified, evidence)
     worksheet = (run / "worksheet.md").read_text(encoding="utf-8")
     calculations = evidence.get("worksheet_calculations", {})
     price = evidence.get("price", {}).get("value")
     middle = calculations.get("middle_case_per_share")
-    recommendation = re.search(r"(?ims)^#+ Investment Recommendation\s*$\n(.*?)(?=^#+\s|\Z)", verified)
-    stated_rating = re.search(r"\b(Buy|Hold|Sell)\b", recommendation.group(1) if recommendation else "", re.I)
+    recommendation_bounds = _recommendation_section(verified)
+    stated_rating = _stated_rating(verified[recommendation_bounds[0]:recommendation_bounds[1]]) if recommendation_bounds else None
     if middle is None or price is None:
         reconciliation = ("Worksheet valuation reconciliation: No completed owner-cash-flow valuation is available. "
                           "The report rating, if present, is not valuation-backed; a valuation-based rating remains insufficiently supported.")
@@ -82,7 +184,7 @@ def final_report(run: Path) -> Path:
                           f"middle-case value of ${float(middle):.2f} per share. "
                           "This worksheet result must be considered with the report rating; it does not by itself establish a Buy, Hold, or Sell rating.")
     if not stated_rating:
-        reconciliation += " The report does not state a Buy, Hold, or Sell rating because the available evidence is insufficient."
+        reconciliation += " The report does not state a rating because the available evidence is insufficient."
     out = run / "final_report.md"
     out.write_text("Filings read: " + "; ".join(names) + "\n\n" + verified + "\n\n## Worksheet valuation reconciliation\n" + reconciliation + "\n\n## Worksheet view\n" + worksheet, encoding="utf-8")
     return out
@@ -93,7 +195,7 @@ def replay(source: Path) -> Path:
     shutil.copytree(source, target)
     if not (target / "worksheet.md").exists():
         subprocess.run([sys.executable, str(WORKSHEET), str(target), "--no-model"], check=True)
-    if not (target / "final_report.md").exists(): final_report(target)
+    final_report(target)
     subprocess.run([sys.executable, str(HOOK), str(target / "worksheet.md")], check=True)
     subprocess.run([sys.executable, str(REPORT_HOOK), str(target / "final_report.md")], check=True)
     return target / "final_report.md"
