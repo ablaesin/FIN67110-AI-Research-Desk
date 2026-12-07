@@ -100,6 +100,8 @@ steps → Research Analyst → Financial Analyst → Investment Advisor → Stra
 
 Code decides the order, inputs, storage, and that the Verifier runs. Each model role decides only its analysis from its assigned state. Each run saves evidence, node inputs and outputs, report, and verified report in its own timestamped folder.
 
+After the worksheet completes, the desk makes at most one additional, bounded Recommendation Reviewer call when both worksheet valuation cases and a market price are available. It receives only saved evidence, the existing report, and the worksheet result. A case is material when it differs from market price by at least 20%; both cases must point in the same direction. The rule is symmetric for upside and downside. A completed valuation gap is evidence, not a reason by itself to report Insufficient Evidence. The final hook requires the rating to reconcile that evidence and refuses an unsupported or unreconciled result.
+
 The Financial Analyst receives the earnings-release excerpt as well as annual XBRL evidence. The Manager keeps three filing-supported `Insight:` lines, one per analyst role, only when they do not repeat the earnings-release first paragraph. It also requires a numeric recommendation trigger. The verifier re-checks a stated P/E when an earnings-release diluted-EPS line is available.
 
 ## Lab 06 — Spinoff seeker

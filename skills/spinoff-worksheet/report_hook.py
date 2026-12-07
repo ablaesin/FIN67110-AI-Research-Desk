@@ -14,6 +14,7 @@ import worksheet_hook  # noqa: E402
 
 
 NUMBER = re.compile(r"(?<![A-Za-z0-9])(?:-?\d+(?:\.\d+)?%|(?:\$-?|-?\$|-)?\d[\d,]*(?:\.\d+)?)(?![A-Za-z0-9.])")
+VALUATION_MATERIALITY = 0.20
 
 
 def numeric_forms(value: object) -> set[float]:
@@ -161,9 +162,10 @@ def verify_recommendation(text: str) -> None:
 def verify_worksheet_valuation_reconciliation(text: str, evidence: dict) -> None:
     """Require a completed valuation to appear in the actual recommendation.
 
-    A worksheet result cannot force Buy or Sell.  It must, however, be visible
-    in the recommendation and materially inconsistent Hold/Buy/Sell outcomes
-    need a filing-backed explanation or an Insufficient Evidence result.
+    A worksheet result cannot force Buy or Sell. It must be visible in the
+    recommendation. A rating that opposes two material cases needs a
+    filing-backed explanation; Insufficient Evidence is not a substitute when
+    a completed price-and-valuation record can support a judgment.
     """
     calculations = evidence.get("worksheet_calculations", {})
     values = (evidence.get("price", {}).get("value"), calculations.get("low_case_per_share"), calculations.get("middle_case_per_share"))
@@ -180,6 +182,8 @@ def verify_worksheet_valuation_reconciliation(text: str, evidence: dict) -> None
     lower = section.lower()
     if "worksheet valuation reconciliation" not in lower:
         raise SystemExit("refused: final report recommendation does not address the completed worksheet valuation")
+    if "20% materiality threshold" not in lower:
+        raise SystemExit("refused: final report recommendation does not document the symmetric 20% valuation materiality threshold")
     price, low, middle = map(float, values)
     for value, label in ((price, "market price"), (low, "low-case valuation"), (middle, "middle-case valuation")):
         if f"${value:.2f}" not in section:
@@ -197,9 +201,11 @@ def verify_worksheet_valuation_reconciliation(text: str, evidence: dict) -> None
     middle_gap = (price - middle) / price if price else 0.0
     materially_below = low_gap >= 0.20 and middle_gap >= 0.20
     materially_above = low_gap <= -0.20 and middle_gap <= -0.20
+    if outcome == "Insufficient Evidence":
+        raise SystemExit("refused: completed market price and both worksheet valuation cases can support a directional recommendation; Insufficient Evidence is not justified by a valuation conflict alone")
     conflicts = (materially_below and outcome in {"Buy", "Hold"}) or (materially_above and outcome in {"Sell", "Hold"})
     if conflicts:
-        explanation = bool(re.search(r"(?i)(does not (?:capture|reflect)|conservative assumption|valuation limitation|assumption)", section))
+        explanation = bool(re.search(r"(?i)(countervailing evidence|does not (?:capture|reflect)|conservative assumption|valuation limitation|assumption)", section))
         source = bool(re.search(r"(?i)(SEC|XBRL|filing|earnings release|saved evidence)", section))
         if not (explanation and source):
             raise SystemExit("refused: recommendation does not give a filing-backed explanation for its material worksheet valuation conflict")

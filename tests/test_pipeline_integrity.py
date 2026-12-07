@@ -89,11 +89,14 @@ class PipelineIntegrityTests(unittest.TestCase):
             "**Rationale:** Annual capital-expenditure evidence is absent, so valuation is incomplete.\n"
         )
 
-    def test_completed_material_downside_requires_a_valuation_reconciled_outcome(self) -> None:
+    def test_completed_material_downside_can_support_a_reviewed_sell(self) -> None:
         evidence = {"price": {"value": 100.0}, "worksheet_calculations": {"low_case_per_share": 40.0, "middle_case_per_share": 60.0}}
         report = "## Investment Recommendation\n\n**Recommendation: Hold**\n**Rationale:** Profitability is strong.\n"
-        result = one_desk.reconcile_recommendation_with_worksheet(report, evidence)
-        self.assertIn("**Recommendation:** Insufficient Evidence", result)
+        review = ("**Recommendation:** Sell\n**Rationale:** The completed valuation cases are below the saved market price; "
+                  "the supplied XBRL financial record supports a completed review.\n"
+                  "**Valuation reconciliation:** Market price is $100.00; low-case valuation is $40.00; middle-case valuation is $60.00.")
+        result = one_desk.reconcile_recommendation_with_worksheet(report, evidence, review)
+        self.assertIn("**Recommendation:** Sell", result)
         self.assertIn("**Model-drafted rating:** Hold", result)
         self.assertNotIn("**Recommendation: Hold**", result)
         self.assertIn("Market price: $100.00. Low-case valuation: $40.00. Middle-case valuation: $60.00.", result)
@@ -103,16 +106,28 @@ class PipelineIntegrityTests(unittest.TestCase):
     def test_completed_material_upside_does_not_automatically_assign_buy(self) -> None:
         evidence = {"price": {"value": 100.0}, "worksheet_calculations": {"low_case_per_share": 160.0, "middle_case_per_share": 180.0}}
         report = "## Investment Recommendation\n\n**Recommendation: Hold**\n**Rationale:** Profitability is strong.\n"
-        result = one_desk.reconcile_recommendation_with_worksheet(report, evidence)
-        self.assertIn("**Recommendation:** Insufficient Evidence", result)
+        review = ("**Recommendation:** Hold\n**Rationale:** Countervailing evidence in the SEC filing supports the stated operating risk.\n"
+                  "**Valuation reconciliation:** Market price is $100.00; low-case valuation is $160.00; middle-case valuation is $180.00.")
+        result = one_desk.reconcile_recommendation_with_worksheet(report, evidence, review)
+        self.assertIn("**Recommendation:** Hold", result)
         self.assertNotIn("**Recommendation:** Buy", result)
+        report_hook.verify_worksheet_valuation_reconciliation(result, evidence)
 
     def test_missing_valuation_is_disclosed_without_replacing_the_rating(self) -> None:
         evidence = {"price": {"value": 100.0}, "worksheet_calculations": {}}
         report = "## Investment Recommendation\n\n**Recommendation: Hold**\n**Rationale:** Filing evidence supports the operating view.\n"
-        result = one_desk.reconcile_recommendation_with_worksheet(report, evidence)
+        result = one_desk.reconcile_recommendation_with_worksheet(report, evidence, None)
         self.assertIn("completed low- and middle-case owner-cash-flow valuation is not available", result)
         self.assertNotIn("**Recommendation:** Insufficient Evidence", result)
+
+    def test_report_hook_refuses_insufficient_evidence_when_completed_valuation_exists(self) -> None:
+        evidence = {"price": {"value": 100.0}, "worksheet_calculations": {"low_case_per_share": 40.0, "middle_case_per_share": 60.0}}
+        report = ("## Investment Recommendation\n**Recommendation:** Insufficient Evidence\n"
+                  "**Rationale:** The broader evidence is mixed.\n"
+                  "### Worksheet valuation reconciliation\nMarket price: $100.00. Low-case valuation: $40.00. Middle-case valuation: $60.00. "
+                  "Both valuation cases are below the market price. The 20% materiality threshold is applied symmetrically to upside and downside.\n")
+        with self.assertRaisesRegex(SystemExit, "completed market price"):
+            report_hook.verify_worksheet_valuation_reconciliation(report, evidence)
 
     def test_report_hook_accepts_explicitly_decreased_filing_percentage_as_negative(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

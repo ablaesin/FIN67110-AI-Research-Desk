@@ -12,6 +12,8 @@ import time
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+import desk
+
 ROOT = Path(__file__).parent
 sys.path.insert(0, str(ROOT / "skills" / "spinoff-worksheet"))
 
@@ -20,6 +22,7 @@ WORKSHEET = ROOT / "skills" / "spinoff-worksheet" / "worksheet.py"
 HOOK = ROOT / "skills" / "spinoff-worksheet" / "worksheet_hook.py"
 REPORT_HOOK = ROOT / "skills" / "spinoff-worksheet" / "report_hook.py"
 SEEKER = ROOT / "skills" / "spinoff-seeker" / "seeker.py"
+VALUATION_MATERIALITY = 0.20
 
 
 def elapsed(name: str, start: float) -> None:
@@ -80,19 +83,6 @@ def _stated_rating(section: str) -> str | None:
     return match.group(1).title() if match else None
 
 
-def _has_explicit_valuation_explanation(section: str) -> bool:
-    """Require the report itself to explain why it departs from both cases.
-
-    A generic statement about profit or cash flow is not a reconciliation.  The
-    report must identify the worksheet valuation and a filing-backed reason why
-    its result should not control the directional rating.
-    """
-    mentions_worksheet = bool(re.search(r"(?i)(worksheet valuation|low[- ]case|middle[- ]case)", section))
-    explains_limit = bool(re.search(r"(?i)(does not (?:capture|reflect)|conservative assumption|valuation limitation|assumption)", section))
-    cites_saved_evidence = bool(re.search(r"(?i)(SEC|XBRL|filing|earnings release|saved evidence)", section))
-    return mentions_worksheet and explains_limit and cites_saved_evidence
-
-
 def _demote_model_rating(section: str) -> str:
     """Keep the drafted view for traceability without presenting two final ratings."""
     patterns = (
@@ -107,15 +97,79 @@ def _demote_model_rating(section: str) -> str:
     return section
 
 
-def reconcile_recommendation_with_worksheet(report: str, evidence: dict) -> str:
-    """Add a deterministic valuation review without changing valuation inputs.
+def _worksheet_values(evidence: dict) -> tuple[float, float, float] | None:
+    calculations = evidence.get("worksheet_calculations", {})
+    values = (evidence.get("price", {}).get("value"), calculations.get("low_case_per_share"), calculations.get("middle_case_per_share"))
+    if not all(isinstance(value, (int, float)) for value in values):
+        return None
+    return tuple(map(float, values))
 
-    The agent team finishes before the worksheet exists.  This final desk join is
-    therefore the first point where a recommendation can see both valuation
-    cases.  It never turns a valuation gap directly into Buy or Sell.  If a
-    directional rating does not explain a material gap with saved evidence, the
-    final report states Insufficient Evidence instead.
-    """
+
+def _valuation_relationship(price: float, low: float, middle: float) -> tuple[str, bool]:
+    """Apply the documented symmetric 20% materiality test to both cases."""
+    low_gap = (price - low) / price if price else 0.0
+    middle_gap = (price - middle) / price if price else 0.0
+    if low_gap >= VALUATION_MATERIALITY and middle_gap >= VALUATION_MATERIALITY:
+        return "Both valuation cases are below the market price. This is material downside evidence.", True
+    if low_gap <= -VALUATION_MATERIALITY and middle_gap <= -VALUATION_MATERIALITY:
+        return "Both valuation cases are above the market price. This is material upside evidence.", True
+    return "The two valuation cases do not both differ from the market price by the 20% materiality threshold in the same direction.", False
+
+
+def recommendation_review(run: Path, report: str, evidence: dict, worksheet: str) -> str | None:
+    """Run one bounded, post-worksheet decision review when both cases exist."""
+    values = _worksheet_values(evidence)
+    if values is None:
+        return None
+    price, low, middle = values
+    relationship, material = _valuation_relationship(price, low, middle)
+    worksheet_cases = "\n".join(line for line in worksheet.splitlines() if line.lower().startswith(("low case:", "middle case:", "view:")))
+    context = {
+        "materiality_policy": "A case is material only when it differs from market price by at least 20%. Both cases must point in the same direction. The rule is symmetric for upside and downside.",
+        "market_price": evidence.get("price"),
+        "worksheet_calculations": evidence.get("worksheet_calculations"),
+        "worksheet_cases": worksheet_cases,
+        "annual_numbers": evidence.get("annual_numbers"),
+        "code_calculated_ratios": evidence.get("ratios_calculated_in_code"),
+        "sources": evidence.get("sources"),
+        "manager_draft": report,
+        "materiality_result": relationship,
+    }
+    task = (
+        "Review the existing manager draft after the completed worksheet. Make one final investment recommendation from the supplied evidence. "
+        "A completed worksheet valuation is evidence, not an evidence gap. Do not choose Insufficient Evidence merely because the valuation conflicts with the draft. "
+        "Use Insufficient Evidence only when the supplied record cannot support a meaningful rating because an essential input is actually missing or invalid. "
+        "Do not mechanically map valuation direction to Buy or Sell: consider the supplied financial evidence as well. "
+        "If your rating differs from the valuation direction, state a specific filing-backed countervailing fact, begin that part of the rationale with 'Countervailing evidence:', and explain why it matters. "
+        "Do not infer or claim future growth expectations, a market premium, or that anything is priced in. Do not invent estimates, sources, or calculations. Do not state percentage valuation gaps."
+    )
+    expected = (
+        "Exactly three Markdown lines: **Recommendation:** Buy, Hold, Sell, or Insufficient Evidence; "
+        "**Rationale:** a concise evidence-bound rationale; and **Valuation reconciliation:** a sentence that names market price, low-case valuation, and middle-case valuation."
+    )
+    desk.load_env()
+    review = desk.model_call(
+        desk.gemini_client(), "Post-worksheet Recommendation Reviewer", task, context, expected,
+        "You make a final, evidence-bound judgment after the worksheet. A completed valuation gap can support a directional judgment. "
+        "Do not default to Insufficient Evidence when the price and both worksheet cases are available."
+    ).strip()
+    rating = _stated_rating(review)
+    if rating not in {"Buy", "Hold", "Sell", "Insufficient Evidence"}:
+        raise RuntimeError("Post-worksheet Recommendation Reviewer did not state a valid rating.")
+    if not re.search(r"(?im)^\*\*Rationale:\*\*\s*\S+", review):
+        raise RuntimeError("Post-worksheet Recommendation Reviewer did not state a rationale.")
+    if not re.search(r"(?im)^\*\*Valuation reconciliation:\*\*\s*\S+", review):
+        raise RuntimeError("Post-worksheet Recommendation Reviewer did not reconcile the worksheet valuation.")
+    if re.search(r"(?i)(future growth expectations|priced\s+in|market premium)", review):
+        raise RuntimeError("Post-worksheet Recommendation Reviewer added an unsupported market-expectations claim.")
+    save = {"input": context, "output": review, "materiality_threshold": VALUATION_MATERIALITY, "materiality_triggered": material}
+    (run / "nodes").mkdir(exist_ok=True)
+    (run / "nodes" / "recommendation_reviewer.json").write_text(json.dumps(save, indent=2, default=str), encoding="utf-8")
+    return review
+
+
+def reconcile_recommendation_with_worksheet(report: str, evidence: dict, review: str | None) -> str:
+    """Join the bounded review to the report; never assign a rating in code."""
     bounds = _recommendation_section(report)
     if not bounds:
         return report
@@ -125,51 +179,25 @@ def reconcile_recommendation_with_worksheet(report: str, evidence: dict) -> str:
         return report
     heading = re.search(r"(?im)^#{1,6}\s+investment recommendation\s*$", report)
     subheading = "#" * (len(heading.group(0)) - len(heading.group(0).lstrip("#")) + 1)
-    calculations = evidence.get("worksheet_calculations", {})
-    price = evidence.get("price", {}).get("value")
-    low = calculations.get("low_case_per_share")
-    middle = calculations.get("middle_case_per_share")
-    rating = _stated_rating(section)
-    prefix = ""
-    if not all(isinstance(value, (int, float)) for value in (price, low, middle)):
+    values = _worksheet_values(evidence)
+    if values is None:
         reconciliation = (
             f"{subheading} Worksheet valuation reconciliation\n"
             "A completed low- and middle-case owner-cash-flow valuation is not available. "
             "This is a valuation limitation, so the recommendation does not claim worksheet valuation support."
         )
     else:
-        price, low, middle = float(price), float(low), float(middle)
-        low_gap = (price - low) / price if price else 0.0
-        middle_gap = (price - middle) / price if price else 0.0
-        materially_below = low_gap >= 0.20 and middle_gap >= 0.20
-        materially_above = low_gap <= -0.20 and middle_gap <= -0.20
-        if materially_below:
-            relationship = (
-                "Both valuation cases are below the market price. This is material downside evidence."
-            )
-            needs_explanation = rating in {"Buy", "Hold"}
-        elif materially_above:
-            relationship = (
-                "Both valuation cases are above the market price. This is material upside evidence."
-            )
-            needs_explanation = rating in {"Sell", "Hold"}
-        else:
-            relationship = "The two valuation cases do not both differ materially from the market price in the same direction."
-            needs_explanation = False
-        if needs_explanation and not _has_explicit_valuation_explanation(section):
-            prior = rating or "unstated"
-            section = _demote_model_rating(section)
-            prefix = (
-                "\n\n**Recommendation:** Insufficient Evidence\n"
-                "**Rationale:** The model-drafted " + prior +
-                " recommendation does not give a filing-backed explanation that reconciles the completed worksheet valuation gap. "
-                "This policy result is not a Buy or Sell conclusion.\n"
-            )
+        price, low, middle = values
+        relationship, _ = _valuation_relationship(price, low, middle)
+        if review is None:
+            raise RuntimeError("A completed worksheet valuation requires a post-worksheet recommendation review.")
+        section = _demote_model_rating(section)
         reconciliation = (
             f"{subheading} Worksheet valuation reconciliation\n"
             f"Market price: ${price:.2f}. Low-case valuation: ${low:.2f}. Middle-case valuation: ${middle:.2f}. "
-            + relationship + " The worksheet informs the recommendation but does not by itself assign Buy, Hold, or Sell."
+            + relationship + " The 20% materiality threshold is applied symmetrically to upside and downside."
         )
+    prefix = ("\n\n" + review + "\n") if review else ""
     insertion = prefix + "\n" + reconciliation + "\n"
     return report[:start] + insertion + section + report[end:]
 
@@ -184,8 +212,10 @@ def final_report(run: Path) -> Path:
     verified = (run / "verified_report.md").read_text(encoding="utf-8")
     verified = re.sub(r"(?i)\btrailing\s+(?:P/?E|price[- ]earnings)\b", "price-to-annual-diluted-EPS", verified)
     verified = re.sub(r"(?i)\btrailing\s+diluted\s+EPS\b", "annual diluted EPS", verified)
-    verified = reconcile_recommendation_with_worksheet(verified, evidence)
     worksheet = (run / "worksheet.md").read_text(encoding="utf-8")
+    source_report = (run / "report.md").read_text(encoding="utf-8")
+    review = recommendation_review(run, source_report, evidence, worksheet)
+    verified = reconcile_recommendation_with_worksheet(verified, evidence, review)
     calculations = evidence.get("worksheet_calculations", {})
     price = evidence.get("price", {}).get("value")
     middle = calculations.get("middle_case_per_share")
