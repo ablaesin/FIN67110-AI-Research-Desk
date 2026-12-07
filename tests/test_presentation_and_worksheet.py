@@ -42,6 +42,18 @@ class PresentationAndWorksheetTests(unittest.TestCase):
         self.assertIn("SEC filing acceptance timestamp; automatically retrieved.", markup)
         self.assertIn("Manual timestamp override; this value will be used for the run.", markup)
 
+    def test_theme_specific_spotify_player_uses_official_sources_and_stays_outside_shell(self) -> None:
+        markup = lab05_page.page(lab05_page.home()).decode("utf-8")
+        self.assertIn("spotify:album:7EisdwWcodpmHxgpGVE5Pg", markup)
+        self.assertIn("spotify:track:5eb1m81iiNRiGP79xYVsno", markup)
+        self.assertIn("Nicholas Britell · Succession (Main Title Theme)", markup)
+        self.assertIn('id="spotify-toggle"', markup)
+        self.assertIn("controller.setVolume(.22)", markup)
+        self.assertIn("pause(state.controllers[prior])", markup)
+        self.assertIn("Paused by you. Research updates will not restart it.", markup)
+        self.assertGreater(markup.index('id="spotify-player"'), markup.index('</main>'))
+        self.assertIn("shell().innerHTML=next.innerHTML", markup)
+
     def test_report_recommendation_reads_existing_rating_and_rationale(self) -> None:
         report = """# Investment Recommendation
 **Recommendation:** Buy
