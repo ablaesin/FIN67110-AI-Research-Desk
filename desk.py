@@ -211,7 +211,14 @@ ANNUAL_TAGS: dict[str, tuple[str, ...]] = {
     "liabilities": ("Liabilities",),
     "equity": ("StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"),
     "cash_from_operations": ("NetCashProvidedByUsedInOperatingActivities",),
-    "capital_expenditures": ("PaymentsToAcquirePropertyPlantAndEquipment",),
+    # SEC filers use several standard XBRL concepts for capital expenditures.
+    # These are all cash outflows for productive/property assets, not business
+    # acquisitions. Selection still requires the same fiscal period and filing.
+    "capital_expenditures": (
+        "PaymentsToAcquirePropertyPlantAndEquipment",
+        "PaymentsToAcquirePropertyAndEquipment",
+        "PaymentsToAcquireProductiveAssets",
+    ),
     "depreciation_and_amortization": ("DepreciationDepletionAndAmortization", "DepreciationDepletionAndAmortizationPropertyPlantAndEquipment"),
     "diluted_eps": ("EarningsPerShareDiluted",),
     "diluted_weighted_average_shares": ("WeightedAverageNumberOfDilutedSharesOutstanding",),

@@ -134,8 +134,12 @@ def manager_requirements_missing(report: str) -> list[str]:
     insights = [item.strip().lower() for item in re.findall(r"(?mi)^Insight:\s*(.+)$", report)]
     if len({item for item in insights if item not in {"not provided", "no additional filing-grounded insight is available"}}) < 3:
         missing.append("three Insight lines")
-    if not re.search(r"(?i)(buy|hold|sell).{0,240}(?:if|when|below|above|trigger|margin|free cash flow|p/e)", report):
-        missing.append("recommendation valuation trigger")
+    recommendation = re.search(r"(?ims)^#+ Investment Recommendation\s*$(.*?)(?=^#+\s|\Z)", report)
+    body = recommendation.group(1) if recommendation else ""
+    if not re.search(r"(?im)^\s*(?:(?:\*\*)?(?:recommendation|rating)(?:\*\*)?\s*:|(?:\*\*)?(?:recommendation|rating)\s*:(?:\*\*)?)\s*(?:\*\*)?(?:buy|hold|sell|insufficient evidence)\b|^\s*\*\*(?:buy|hold|sell|insufficient evidence)\.?\*\*", body):
+        missing.append("explicit recommendation rating")
+    if len(re.findall(r"[A-Za-z]{2,}", re.sub(r"(?im)^\s*(?:\*\*)?(?:recommendation|rating)(?:\*\*)?\s*:\s*(?:\*\*)?(?:buy|hold|sell|insufficient evidence)\.?\*\*?\s*$", "", body))) < 5:
+        missing.append("recommendation rationale")
     return missing
 
 
@@ -144,7 +148,7 @@ def node_manager(state: TeamState) -> dict[str, Any]:
     result = call_node(
         "strategy_manager", "report",
         "Compile exactly these five sections: " + "; ".join(SECTION_NAMES) +
-        ". Preserve one distinct 'Insight:' line from each analyst role. Test each Insight against the supplied first earnings-release paragraph: omit it if it merely repeats that paragraph. In Investment Recommendation, state a measurable valuation trigger for changing Buy, Hold, or Sell.",
+        ". Preserve one distinct 'Insight:' line from each analyst role. Test each Insight against the supplied first earnings-release paragraph: omit it if it merely repeats that paragraph. In Investment Recommendation, begin with **Recommendation: Buy, Hold, Sell, or Insufficient Evidence** and then state an evidence-supported rationale. Use Insufficient Evidence when the record cannot support a directional rating. State a measurable valuation trigger only when the evidence supports one.",
         ["research", "financial", "advisor"], "A five-part report.",
     )(state)
     missing = manager_requirements_missing(result["report"])
@@ -208,8 +212,9 @@ def enforce_recommendation_policy(report: str, evidence: dict[str, Any]) -> str:
     header = re.search(r"(?m)^#+ Investment Recommendation\s*$", report)
     if header:
         section = report[header.end():]
-        if not re.search(r"\b(?:Buy|Hold|Sell)\b", section, re.I):
-            report = report[:header.end()] + "\n\nRating: insufficient evidence for a Buy, Hold, or Sell rating. The saved evidence does not support a complete valuation basis.\n" + section
+        explicit = re.search(r"(?im)^\s*(?:(?:\*\*)?(?:recommendation|rating)(?:\*\*)?\s*:|(?:\*\*)?(?:recommendation|rating)\s*:(?:\*\*)?)\s*(?:\*\*)?(?:Buy|Hold|Sell|Insufficient Evidence)\b|^\s*\*\*(?:Buy|Hold|Sell|Insufficient Evidence)\.?\*\*", section)
+        if not explicit:
+            report = report[:header.end()] + "\n\n**Recommendation:** Insufficient Evidence\n**Rationale:** The saved evidence does not support a complete valuation basis for a Buy, Hold, or Sell rating.\n" + section
     return report
 
 

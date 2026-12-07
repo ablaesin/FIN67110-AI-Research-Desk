@@ -132,6 +132,32 @@ def verify_ratio_alignment(evidence: dict) -> None:
                 raise SystemExit(f"refused: {name} {ratio} uses unaligned annual periods")
 
 
+def verify_recommendation(text: str) -> None:
+    """Require a stated rating and a stated reason, without inventing either."""
+    heading = re.search(r"(?im)^#{1,6}\s+investment recommendation\s*$", text)
+    if not heading:
+        raise SystemExit("refused: final report has no Investment Recommendation section")
+    level = len(heading.group(0)) - len(heading.group(0).lstrip("#"))
+    section = text[heading.end():]
+    following = re.search(rf"(?m)^#{{1,{level}}}\s+", section)
+    if following:
+        section = section[:following.start()]
+    rating = re.search(
+        r"(?im)^\s*(?:[-*]\s*)?(?:(?:\*\*)?(?:recommendation|rating)(?:\*\*)?\s*:|(?:\*\*)?(?:recommendation|rating)\s*:(?:\*\*)?)?\s*"
+        r"(?:\*\*)?(buy|hold|sell|insufficient\s+evidence)(?:\.)?(?:\*\*)?\b",
+        section,
+    )
+    if not rating:
+        raise SystemExit("refused: final report recommendation has no explicit Buy, Hold, Sell, or Insufficient Evidence rating")
+    # Retain the actual wording while removing only the rating line. A short
+    # label alone is not a reason for an investment judgment.
+    remainder = section[:rating.start()] + section[rating.end():]
+    rationale = re.sub(r"(?im)^\s*(?:\*\*)?(?:recommendation|rating|rationale|investment thesis)(?:\*\*)?\s*:\s*", "", remainder)
+    words = re.findall(r"[A-Za-z]{2,}", rationale)
+    if len(words) < 5:
+        raise SystemExit("refused: final report recommendation has no supporting rationale")
+
+
 def verify(report: Path) -> None:
     text = report.read_text(encoding="utf-8")
     marker = "## Worksheet view\n"
@@ -146,6 +172,7 @@ def verify(report: Path) -> None:
     supported = support_values(report.parent)
     evidence = json.loads((report.parent / "evidence.json").read_text(encoding="utf-8"))
     verify_ratio_alignment(evidence)
+    verify_recommendation(text)
     for line_no, line in enumerate(text.splitlines(), 1):
         # A source path can contain dates or export sequence numbers. They identify the
         # external file; they are not numeric claims in the report.

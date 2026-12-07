@@ -49,7 +49,9 @@ class PresentationAndWorksheetTests(unittest.TestCase):
         self.assertIn("Nicholas Britell · Succession (Main Title Theme)", markup)
         self.assertIn('id="spotify-toggle"', markup)
         self.assertIn('id="spotify-expand"', markup)
-        self.assertNotIn('id="spotify-player" class="spotify-card" open', markup)
+        self.assertIn('id="spotify-player" class="spotify-card" open', markup)
+        self.assertIn("player-expanded", markup)
+        self.assertIn("panel.classList.toggle('player-expanded')", markup)
         self.assertIn("controller.setVolume(.22)", markup)
         self.assertIn("pause(state.controllers[prior])", markup)
         self.assertIn("if(theme)select(theme.dataset.mode,true)", markup)
@@ -64,6 +66,33 @@ class PresentationAndWorksheetTests(unittest.TestCase):
         self.assertIn("zheng-alt-portrait", markup)
         self.assertGreater(markup.index('id="spotify-player"'), markup.index('</main>'))
         self.assertIn("shell().innerHTML=next.innerHTML", markup)
+        self.assertIn("function wireTabs()", markup)
+
+    def test_result_tabs_have_matching_panes_and_rewire_after_a_live_swap(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder) / "test-run"
+            run.mkdir()
+            (run / "evidence.json").write_text(json.dumps({"ticker": "TEST"}), encoding="utf-8")
+            for name in ("final_report.md", "worksheet.md", "nodes/research_analyst.json", "nodes/financial_analyst.json", "nodes/investment_advisor.json", "nodes/strategy_manager.json", "nodes/verifier.json"):
+                path = run / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("# Investment Recommendation\n**Hold**. Evidence supports a measured view.\n" if name.endswith(".md") else "{}", encoding="utf-8")
+            markup = lab05_page.runview(run)
+        buttons = __import__("re").findall(r'<button(?: class="active")? data-tab="([^"]+)">', markup)
+        self.assertEqual(len(buttons), 9)
+        for ident in buttons:
+            self.assertIn(f'id="{ident}" class="pane', markup)
+        page = lab05_page.page(markup).decode("utf-8")
+        self.assertIn("function wireTabs()", page)
+        self.assertIn("wireTheme();wireTabs();stageJob()", page)
+
+    def test_overview_labels_unavailable_free_cash_flow_as_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder) / "test-run"
+            run.mkdir()
+            (run / "evidence.json").write_text(json.dumps({"ticker": "TEST", "ratios_calculated_in_code": {}}), encoding="utf-8")
+            markup = lab05_page.overview(run, None)
+        self.assertIn("Free cash flow is unavailable because aligned annual cash from operations and capital expenditures are required.", markup)
 
     def test_report_recommendation_reads_existing_rating_and_rationale(self) -> None:
         report = """# Investment Recommendation
@@ -86,6 +115,16 @@ class PresentationAndWorksheetTests(unittest.TestCase):
             "rating": "Hold", "rationale": "The saved report balances margins and valuation.",
         })
         self.assertIsNone(lab05_page.report_recommendation("# Investment Recommendation\nNo rating is stated.\n"))
+
+    def test_report_recommendation_reads_bold_colon_and_bold_dotted_formats(self) -> None:
+        bold_colon = "# Investment Recommendation\n**Recommendation: Hold**\n**Rationale:** Cash flow supports the rating, but valuation risk remains.\n"
+        dotted = "# Investment Recommendation\n**Hold.** Evidence is insufficient for a Buy or Sell rating.\n"
+        self.assertEqual(lab05_page.report_recommendation(bold_colon), {
+            "rating": "Hold", "rationale": "Cash flow supports the rating, but valuation risk remains.",
+        })
+        self.assertEqual(lab05_page.report_recommendation(dotted), {
+            "rating": "Hold", "rationale": "Evidence is insufficient for a Buy or Sell rating.",
+        })
 
     def test_overview_uses_neutral_insufficient_evidence_only_when_reported(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

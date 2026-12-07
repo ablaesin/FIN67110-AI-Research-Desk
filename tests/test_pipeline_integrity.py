@@ -30,6 +30,16 @@ class PipelineIntegrityTests(unittest.TestCase):
         self.assertNotIn("operating_income", numbers)
         self.assertNotIn("operating_margin", desk.calculated_ratios(numbers))
 
+    def test_standard_productive_asset_capex_supports_aligned_free_cash_flow(self) -> None:
+        facts = {"facts": {"us-gaap": {
+            "Revenues": {"units": {"USD": [fact(1_000, "2025-12-31", "2026-02-01", "Revenues")] }},
+            "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": [fact(200, "2025-12-31", "2026-02-01", "NetCashProvidedByUsedInOperatingActivities")] }},
+            "PaymentsToAcquireProductiveAssets": {"units": {"USD": [fact(50, "2025-12-31", "2026-02-01", "PaymentsToAcquireProductiveAssets")] }},
+        }}}
+        numbers = desk.annual_numbers(facts, as_of="2026-03-01")
+        self.assertEqual(numbers["capital_expenditures"]["tag"], "PaymentsToAcquireProductiveAssets")
+        self.assertEqual(desk.calculated_ratios(numbers)["free_cash_flow"]["value"], 150.0)
+
     def test_as_of_date_excludes_later_annual_filing(self) -> None:
         facts = {"facts": {"us-gaap": {"Revenues": {"units": {"USD": [
             fact(100, "2025-08-31", "2025-10-01", "Revenues"),
@@ -59,13 +69,24 @@ class PipelineIntegrityTests(unittest.TestCase):
         report = "# Investment Recommendation\nThe view changes if the P/E falls to the peer median or below."
         result = agent_team.enforce_recommendation_policy(report, evidence)
         self.assertNotIn("peer median", result.lower())
-        self.assertIn("Rating: insufficient evidence", result)
+        self.assertIn("**Recommendation:** Insufficient Evidence", result)
+        self.assertIn("**Rationale:**", result)
 
     def test_report_hook_refuses_misaligned_saved_ratio(self) -> None:
         evidence = {"annual_numbers": {"revenue": {"period_end": "2025-12-31"}, "operating_income": {"period_end": "2024-12-31"}},
                     "ratios_calculated_in_code": {"operating_margin": {"value": 0.2}}, "peers": {}}
         with self.assertRaisesRegex(SystemExit, "unaligned annual periods"):
             report_hook.verify_ratio_alignment(evidence)
+
+    def test_report_hook_requires_an_explicit_rating_and_rationale(self) -> None:
+        with self.assertRaisesRegex(SystemExit, "explicit Buy"):
+            report_hook.verify_recommendation("# Investment Recommendation\nThe evidence is mixed.\n")
+        with self.assertRaisesRegex(SystemExit, "supporting rationale"):
+            report_hook.verify_recommendation("# Investment Recommendation\n**Hold**\n")
+        report_hook.verify_recommendation(
+            "# Investment Recommendation\n**Recommendation:** Insufficient Evidence\n"
+            "**Rationale:** Annual capital-expenditure evidence is absent, so valuation is incomplete.\n"
+        )
 
     def test_report_hook_accepts_explicitly_decreased_filing_percentage_as_negative(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
