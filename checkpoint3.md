@@ -36,7 +36,7 @@ close through day 180, and no imputation of missing material facts.
 - Gabriel DePalma: completed filing checks for the Honeywell and BioStem examples, and audited
   the WMT release filing, its EDGAR accepted time, and the 24-hour live-record entry.
 - Brody Oliver: factor-file review, seeker-report review, and recomputation of one factor's
-  points after the seeker produces a ranked candidate; completed the NVDA and CRWV three-column
+  points after the seeker produces a ranked candidate; completed the [NVDA](lab09-three-column.md) and [CRWV](lab09-crwv-three-column.md) three-column
   comparison review and marked each filing-supported difference.
 
 These roles are the team’s recorded starting assignments in `TEAM.md`. Update this section if the

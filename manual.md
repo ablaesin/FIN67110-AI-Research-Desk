@@ -74,7 +74,7 @@ The worksheet method requires after-tax operating income plus depreciation and a
 
 The main decisions are recorded in [decision-log.md](decision-log.md). The team learned that a verifier needs a direct number-period-definition check, that an LSEG source must be separate from SEC facts, and that a worksheet must leave a value uncomputed when required inputs are absent. Seeded P/E and invented-growth errors were marked Wrong. The team would not delegate filing selection, period alignment, or missing-input decisions to a model.
 
-The three-column review is in [lab09-three-column.md](lab09-three-column.md). For the partner-selected NVDA case, the join preserved filing-backed annual facts, added the worksheet view, official close, liquidity result, and spinoff fields marked not applicable. It corrected an over-specific Groq date to December 2025 and kept a stale capital-expenditure fact out of the valuation. `Same` means the component and joined reports match, not that an unreviewed claim is supported.
+The three-column reviews are [NVDA](lab09-three-column.md) and [CRWV](lab09-crwv-three-column.md). For the partner-selected NVDA case, the join preserved filing-backed annual facts, added the worksheet view, official close, liquidity result, and spinoff fields marked not applicable. It corrected an over-specific Groq date to December 2025 and kept a stale capital-expenditure fact out of the valuation. The CRWV review records each join change, including its historical missing-tax-input limit. `Same` means the component and joined reports match, not that an unreviewed claim is supported.
 
 ## Roles and contributions
 
