@@ -25,7 +25,8 @@ The latest application snapshot is `683180d3942292c413dd41bedb732d796b745053`. T
 CPRT manual audit completed: its 11 core claims are 8 Correct, 0 Wrong, 0 Unsupported, and 3 Missing. Separate additional checks are 6 Correct and 2 Unsupported. See `audits.md` for the preserved limits on peer periods, original LSEG evidence, and valuation support.
 
 Confirmed: Brody independently completed the Dec. 1 full fresh-clone test, including generating
-a new company report and verifying the saved Copart run, without assistance. Abraham Blaesing,
+a new CPRT report and separately verifying the saved Copart run, without assistance. The original
+command for the new CPRT run was not retained. Abraham Blaesing,
 Brody Oliver, and Gabriel DePalma confirmed their contribution statements and the required AI
 disclosure. Checkpoints 3 and 4 were submitted to Brightspace, as confirmed by the team. The
 team also confirmed its presentation session, but has not recorded its date or session number

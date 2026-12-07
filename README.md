@@ -198,10 +198,10 @@ the official close, close date, and close source. It does not publish a site.
 
 On December 1, 2026, Brody Oliver, who did not write this README, independently completed the
 fresh-clone test in a new empty folder. He cloned `origin/main`, created the virtual environment,
-installed `requirements.txt`, generated a new company report, and verified the saved Copart run.
-No credentials were copied into the clone or committed. The retained record in
-[audits.md](audits.md) preserves the verification command and result; it does not identify the
-new-report ticker or reproduce its full-run command.
+installed `requirements.txt`, and independently generated a new CPRT report. He separately
+verified the saved Copart run. No credentials were copied into the clone or committed. The
+retained record in [audits.md](audits.md) preserves the saved-run verification command and result;
+the original command for the new CPRT run was not retained.
 
 ## Required public-work disclosure before submission
 

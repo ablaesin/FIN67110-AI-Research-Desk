@@ -2,7 +2,7 @@
 
 ## Fresh-clone README test
 
-Status: performed on 2026-12-01 by Brody Oliver, a teammate who did not write the README, in a new, empty temporary folder. Brody cloned `origin/main`, created a virtual environment, installed `requirements.txt`, generated a new company report, and verified the saved Copart run. The verifier needs the local `.env` configuration because it performs a Gemini semantic audit. No key was copied into the clone or committed.
+Status: performed on 2026-12-01 by Brody Oliver, a teammate who did not write the README, in a new, empty temporary folder. Brody cloned `origin/main`, created a virtual environment, installed `requirements.txt`, and independently generated a new CPRT report. He separately verified the saved Copart run. The verifier needs the local `.env` configuration because it performs a Gemini semantic audit. No key was copied into the clone or committed.
 
 Assistance needed: **none.** Brody independently completed the fresh-clone test without assistance.
 
@@ -12,9 +12,10 @@ Exact verification command from the fresh clone:
 .venv/bin/python agent_team.py --verify-only runs/live/cprt-20261201T140302Z
 ```
 
-Results: Brody independently generated a new company report and
-`runs/live/cprt-20261201T140302Z/verified_report.md` was created successfully. The retained
-fresh-clone record does not identify the new-report ticker or reproduce its full-run command.
+New-report run: CPRT. Its original full-run command was not retained.
+
+Separate saved-run verification result:
+`runs/live/cprt-20261201T140302Z/verified_report.md` was created successfully.
 
 ## WMT audit
 
