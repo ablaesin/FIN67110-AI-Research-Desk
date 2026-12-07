@@ -2,12 +2,12 @@
 
 Team: Abraham Blaesing, Brody Oliver, and Gabriel DePalma.
 
-The latest application snapshot is `683180d3942292c413dd41bedb732d796b745053`. The course requires GitHub file or tree permalinks that freeze the submitted state.
+The latest application snapshot is `683180d3942292c413dd41bedb732d796b745053`. The corrected audit and manual documentation snapshot is `a681538b733607400fe3024235f8b7ed360d1090`. The course requires GitHub file or tree permalinks that freeze the submitted state.
 
 1. Desk: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/683180d3942292c413dd41bedb732d796b745053`
 2. Live record: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/683180d3942292c413dd41bedb732d796b745053/runs/live`
-3. Audits: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/683180d3942292c413dd41bedb732d796b745053/audits.md`
-4. Product manual: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/683180d3942292c413dd41bedb732d796b745053/manual.md`
+3. Audits: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/a681538b733607400fe3024235f8b7ed360d1090/audits.md`
+4. Product manual: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/a681538b733607400fe3024235f8b7ed360d1090/manual.md`
 5. Presentation session: confirmed by the team. The session number and date are not recorded in this repository.
 
 ## Current public evidence before the final push
