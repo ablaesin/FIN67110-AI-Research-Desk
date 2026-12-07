@@ -42,6 +42,53 @@ class PresentationAndWorksheetTests(unittest.TestCase):
         self.assertIn("SEC filing acceptance timestamp; automatically retrieved.", markup)
         self.assertIn("Manual timestamp override; this value will be used for the run.", markup)
 
+    def test_report_recommendation_reads_existing_rating_and_rationale(self) -> None:
+        report = """# Investment Recommendation
+**Recommendation:** Buy
+**Investment Thesis:** Growth and margins support the positive rating.
+
+## Worksheet view
+"""
+        self.assertEqual(lab05_page.report_recommendation(report), {
+            "rating": "Buy", "rationale": "Growth and margins support the positive rating.",
+        })
+
+    def test_report_recommendation_reads_plain_heading_style_and_never_infers(self) -> None:
+        hold = """### Investment Recommendation
+**Hold**. The saved report balances margins and valuation.
+
+## Worksheet valuation reconciliation
+"""
+        self.assertEqual(lab05_page.report_recommendation(hold), {
+            "rating": "Hold", "rationale": "The saved report balances margins and valuation.",
+        })
+        self.assertIsNone(lab05_page.report_recommendation("# Investment Recommendation\nNo rating is stated.\n"))
+
+    def test_overview_uses_neutral_insufficient_evidence_only_when_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder) / "test-run"
+            run.mkdir()
+            (run / "evidence.json").write_text(json.dumps({"ticker": "TEST"}), encoding="utf-8")
+            (run / "final_report.md").write_text(
+                "# Investment Recommendation\n**Rating:** Insufficient Evidence\n**Rationale:** Required inputs are missing.\n",
+                encoding="utf-8",
+            )
+            markup = lab05_page.overview(run, None)
+        self.assertIn('recommendationCard neutral', markup)
+        self.assertIn('recommendationBadge">Insufficient Evidence', markup)
+        self.assertIn('Required inputs are missing.', markup)
+
+    def test_overview_shows_not_stated_without_defaulting_to_hold(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder) / "test-run"
+            run.mkdir()
+            (run / "evidence.json").write_text(json.dumps({"ticker": "TEST"}), encoding="utf-8")
+            (run / "final_report.md").write_text("# Investment Recommendation\nNo rating is stated.\n", encoding="utf-8")
+            markup = lab05_page.overview(run, None)
+        self.assertIn("Not stated", markup)
+        self.assertIn("No explicit Buy, Hold, Sell, or Insufficient Evidence recommendation", markup)
+        self.assertNotIn('recommendationBadge">Hold', markup)
+
     def test_owner_cash_flow_uses_tax_effected_operating_income_and_shares(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             run = Path(folder)
