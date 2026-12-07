@@ -211,7 +211,8 @@ def enforce_recommendation_policy(report: str, evidence: dict[str, Any]) -> str:
     report = re.sub(r"\s+and\s+(?:was\s+)?incorporated[^.]{0,80}?(?:18|19)\d{2}", "", report, flags=re.I)
     # This desk uses a fiscal-year diluted-EPS denominator.  It is not a
     # trailing-twelve-month measure unless separate TTM evidence is saved.
-    report = re.sub(r"(?i)\btrailing\s+(?:P/?E|price[- ]earnings|diluted\s+EPS)\b", "price-to-annual-diluted-EPS", report)
+    report = re.sub(r"(?i)\btrailing\s+(?:P/?E|price[- ]earnings)\b", "price-to-annual-diluted-EPS", report)
+    report = re.sub(r"(?i)\btrailing\s+diluted\s+EPS\b", "annual diluted EPS", report)
     header = re.search(r"(?m)^#+ Investment Recommendation\s*$", report)
     if header:
         section = report[header.end():]
