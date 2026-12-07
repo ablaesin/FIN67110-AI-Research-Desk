@@ -2,17 +2,17 @@
 
 Team: Abraham Blaesing, Brody Oliver, and Gabriel DePalma.
 
-The latest application snapshot is `fb170761af338178f2f63b40f4fe2fb51a0685c7`. The audit snapshot is `a681538b733607400fe3024235f8b7ed360d1090`; the corrected product-manual snapshot is `87325b14cd8b90bd9930d5184470f4b565fe4918`. The course requires GitHub file or tree permalinks that freeze the submitted state.
+The latest application snapshot is `eaf4ba20129d72949920931c90925e032d221754`. The audit snapshot is `a681538b733607400fe3024235f8b7ed360d1090`; the corrected product-manual snapshot is `87325b14cd8b90bd9930d5184470f4b565fe4918`. The course requires GitHub file or tree permalinks that freeze the submitted state.
 
-1. Desk: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/fb170761af338178f2f63b40f4fe2fb51a0685c7`
-2. Live record: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/fb170761af338178f2f63b40f4fe2fb51a0685c7/runs/live`
+1. Desk: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/eaf4ba20129d72949920931c90925e032d221754`
+2. Live record: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/eaf4ba20129d72949920931c90925e032d221754/runs/live`
 3. Audits: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/a681538b733607400fe3024235f8b7ed360d1090/audits.md`
 4. Product manual: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/87325b14cd8b90bd9930d5184470f4b565fe4918/manual.md`
 5. Presentation session: confirmed by the team. The session number and date are not recorded in this repository.
 
 ## Current public evidence before the final push
 
-- [Latest application snapshot](https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/fb170761af338178f2f63b40f4fe2fb51a0685c7)
+- [Latest application snapshot](https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/eaf4ba20129d72949920931c90925e032d221754)
 - [AMPX original qualifying artifact](https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/6d2a5960749e/runs/ampx-20261111T183626Z/verified_report.md)
 - [WMT original qualifying report](https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/ca052931b6e19c9a5de22ecb9eb00d2d3f2d8227/runs/live/wmt-20261119T140341Z/final_report.md)
 - [CPRT original qualifying report](https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/416c231f0a74aecf1e200307c6d139ee6baf7213/runs/live/cprt-20261201T140302Z/final_report.md)
