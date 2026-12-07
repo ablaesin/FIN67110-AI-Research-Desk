@@ -146,13 +146,22 @@ def exhibit_99_1_filename(primary_markup: str, files: list[dict[str, str]]) -> s
 
 
 def earnings_release(session: requests.Session, cik: str, filings: list[dict[str, str]]) -> tuple[dict[str, str], str, str]:
-    """Find the latest 8-K that says Item 2.02 and save its filing text."""
+    """Find the latest Item 2.02 8-K and save its Exhibit 99.1 text."""
     for filing in filings:
         if filing["form"] != "8-K":
             continue
+        # SEC submissions identify reported items directly.  Some modern inline
+        # XBRL 8-K primary documents do not retain a plain-text "Item 2.02
+        # Results of Operations" heading, so a text-only search can skip the
+        # current release and select a much older filing.  Retain the text
+        # search only when EDGAR has no items metadata for that filing.
+        reported_items = {item.strip() for item in str(filing.get("items", "")).split(",") if item.strip()}
+        is_item_202 = "2.02" in reported_items
+        if reported_items and not is_item_202:
+            continue
         primary_markup = get_text(session, accession_url(cik, filing))
         text = plain_text(primary_markup)
-        if re.search(r"Item\s*2\.02.{0,90}Results of Operations", text, flags=re.I):
+        if is_item_202 or re.search(r"Item\s*2\.02.{0,90}Results of Operations", text, flags=re.I):
             index = get_json(session, f"{filing_directory(cik, filing)}/index.json")
             files = index.get("directory", {}).get("item", [])
             exhibit = exhibit_99_1_filename(primary_markup, files)

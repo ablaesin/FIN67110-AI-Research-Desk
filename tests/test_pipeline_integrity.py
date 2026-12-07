@@ -1,7 +1,9 @@
 """Regression tests for aligned annual evidence and report safeguards."""
 from __future__ import annotations
 
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -64,6 +66,15 @@ class PipelineIntegrityTests(unittest.TestCase):
                     "ratios_calculated_in_code": {"operating_margin": {"value": 0.2}}, "peers": {}}
         with self.assertRaisesRegex(SystemExit, "unaligned annual periods"):
             report_hook.verify_ratio_alignment(evidence)
+
+    def test_report_hook_accepts_explicitly_decreased_filing_percentage_as_negative(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            (run / "evidence.json").write_text(json.dumps({
+                "earnings_release_excerpt": "Devices and Consumer revenue decreased 3%.",
+            }), encoding="utf-8")
+            supported = report_hook.support_values(run)
+        self.assertTrue(any(abs(value + 0.03) < 0.0001 for value in supported))
 
 
 if __name__ == "__main__":

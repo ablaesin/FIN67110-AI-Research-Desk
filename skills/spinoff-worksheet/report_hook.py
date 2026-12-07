@@ -50,8 +50,15 @@ def support_values(run: Path) -> set[float]:
     # year) even though they are stored in a saved text excerpt rather than an
     # XBRL number. Limit this to SEC text retained with the evidence.
     for key in ("business_and_mda_excerpt", "latest_10q_excerpt", "earnings_release_excerpt"):
-        for token in NUMBER.findall(str(evidence.get(key, ""))):
+        excerpt = str(evidence.get(key, ""))
+        for token in NUMBER.findall(excerpt):
             supported.update(numeric_forms(parsed(token)))
+        # A filing can say "revenue decreased 3%" while the report expresses
+        # that same directionally supported result as -3%.  Add only this
+        # explicit negative form; do not treat every filing percentage as a
+        # valid signed percentage.
+        for token in re.findall(r"\b(?:decreased|declined|fell|down)\s+(?:by\s+)?(\d+(?:\.\d+)?%)", excerpt, re.I):
+            supported.update(numeric_forms(-parsed(token)))
 
     def collect_calculations(value: object) -> None:
         """Add only saved, formula-labelled code calculations.

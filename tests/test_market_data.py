@@ -7,6 +7,7 @@ import unittest
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills" / "spinoff-worksheet"))
@@ -98,6 +99,25 @@ class MarketDataTests(unittest.TestCase):
         markup = '<a href="a2026q3earningsreleaseex-9.htm">Exhibit 99.1</a>'
         files = [{"name": "ko-20261027.htm"}, {"name": "a2026q3earningsreleaseex-9.htm"}]
         self.assertEqual(desk.exhibit_99_1_filename(markup, files), "a2026q3earningsreleaseex-9.htm")
+
+    def test_sec_item_metadata_beats_an_old_text_only_8k(self) -> None:
+        latest = {"form": "8-K", "items": "2.02,9.01", "accessionNumber": "0000000000-26-000001", "primaryDocument": "latest.htm"}
+        old = {"form": "8-K", "items": "", "accessionNumber": "0000000000-23-000001", "primaryDocument": "old.htm"}
+
+        def text(_session: object, url: str) -> str:
+            if url.endswith("latest.htm"):
+                return '<a href="latest-ex99.htm">Exhibit 99.1</a>'
+            if url.endswith("latest-ex99.htm"):
+                return "Latest earnings release"
+            return "Item 2.02 Results of Operations old release"
+
+        with patch.object(desk, "get_text", side_effect=text), patch.object(
+            desk, "get_json", return_value={"directory": {"item": [{"name": "latest-ex99.htm"}]}}
+        ):
+            filing, release_text, url = desk.earnings_release(object(), "0000000001", [latest, old])
+        self.assertEqual(filing["accessionNumber"], latest["accessionNumber"])
+        self.assertEqual(release_text, "Latest earnings release")
+        self.assertTrue(url.endswith("latest-ex99.htm"))
 
 
 if __name__ == "__main__":
