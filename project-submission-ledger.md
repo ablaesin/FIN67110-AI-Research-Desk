@@ -24,6 +24,8 @@ The latest application snapshot is `683180d3942292c413dd41bedb732d796b745053`. T
 
 CPRT manual audit completed: its 11 core claims are 8 Correct, 0 Wrong, 0 Unsupported, and 3 Missing. Separate additional checks are 6 Correct and 2 Unsupported. See `audits.md` for the preserved limits on peer periods, original LSEG evidence, and valuation support.
 
+The current documentation also includes the CRWV three-column comparison and the aligned-tax-input worksheet method for new runs. The spinoff seeker and its five-factor file are implemented as a discovery and scoring prototype. The empirical day-180 study is not complete: no clean frozen universe, complete historical factor inputs, or licensed total-return series is saved. The team makes no factor-performance or validated-investment-performance claim.
+
 Confirmed: Brody independently completed the Dec. 1 full fresh-clone test, including generating
 a new CPRT report and separately verifying the saved Copart run, without assistance. The original
 command for the new CPRT run was not retained. Abraham Blaesing,

@@ -4,7 +4,7 @@
 
 The client is an investor seeking absolute return. The desk reads the latest 10-K, 10-Q, and earnings-release filing, calculates stated ratios in code, and produces a five-part research report. It is a course project, not investment advice or a trade instruction.
 
-The desk is conservative about missing facts. It keeps unknown values blank, does not substitute net income for after-tax operating income, and separates a supplied LSEG close from SEC facts. Its presentation themes do not change the research pipeline.
+The desk is conservative about missing facts. It keeps unknown values blank, does not substitute net income for after-tax operating income, and separates a supplied LSEG close from SEC facts. For a new run, it derives after-tax operating income only when annual operating income, income-tax expense, and pre-tax income align to the same annual filing. Its presentation themes do not change the research pipeline.
 
 ## What the desk does
 
@@ -64,17 +64,23 @@ Three reports, one missed Week 4 report, and no shared post-report price series 
 |---|---|---|---|
 | Filing collection and ratios | `desk.py` | `evidence.json`, saved 10-K, 10-Q, and release text | Code selects date-aligned annual facts and calculates ratios. |
 | Four-role team | `agent_team.py` | Node inputs, `report.md`, `verified_report.md` | The verifier runs after the fixed role order. Verification does not make an unsupported claim true. |
-| Spinoff screen | `skills/spinoff-seeker/` | Dated registry and screen | Factors are pre-registered. Unknown material facts stay blank. |
+| Spinoff discovery and scoring prototype | `skills/spinoff-seeker/` | Dated registry and screen | It finds Form 10 candidates and preserves missing facts as blank. It is not a completed empirical factor study. |
 | Worksheet and joined report | `one_desk.py`, `skills/spinoff-worksheet/` | `worksheet.md`, `final_report.md` | The worksheet and final-report hooks reject changed marked claims. A model cannot skip a stage. |
 | Market data | `market_data.py` | User-supplied external LSEG export or PDF source | The reader rejects an unmatched ticker, duplicate dates, or absent pre-release close. It does not copy proprietary exports into Git. |
 
-The worksheet method requires after-tax operating income plus depreciation and amortization minus capital expenditures. Where that input is not supported, owner cash flow and low and middle cases stay not computed. The $10,000 purchase-size rule needs reliable liquidity. A price alone is not sufficient.
+The worksheet calculates after-tax operating income as annual operating income × (1 − annual income-tax expense / annual pre-tax income), but only when those three annual facts align to the same filing and pre-tax income is positive. It then calculates owner cash flow as after-tax operating income plus depreciation and amortization minus capital expenditures. Where a required input is not supported, owner cash flow and low and middle cases stay not computed. The $10,000 purchase-size rule needs reliable liquidity. A price alone is not sufficient.
+
+## Spinoff prototype and factor-study limit
+
+The implemented seeker discovers possible U.S. corporate spinoffs from EDGAR Form 10 and Form 10-12B filings, records filing evidence, and leaves missing material facts blank. The five equal-weight factor definitions are in `skills/spinoff-seeker/factors.json`, and their fixed-before-results plan is in `lab06/factor-check-plan.md`.
+
+The empirical study remains incomplete. The repository has partial dated registries, but no clean frozen universe, complete historical factor inputs, or licensed daily total-return series through day 180. It therefore has no defensible factor scores by group, day-180 returns, average group outcomes, or validated investment-performance result. Raw LSEG or WRDS exports remain outside Git under their license. The seeker and factor file are a discovery and scoring prototype, not a validated strategy or performance claim.
 
 ## Decision log and join review
 
 The main decisions are recorded in [decision-log.md](decision-log.md). The team learned that a verifier needs a direct number-period-definition check, that an LSEG source must be separate from SEC facts, and that a worksheet must leave a value uncomputed when required inputs are absent. Seeded P/E and invented-growth errors were marked Wrong. The team would not delegate filing selection, period alignment, or missing-input decisions to a model.
 
-The three-column reviews are [NVDA](lab09-three-column.md) and [CRWV](lab09-crwv-three-column.md). For the partner-selected NVDA case, the join preserved filing-backed annual facts, added the worksheet view, official close, liquidity result, and spinoff fields marked not applicable. It corrected an over-specific Groq date to December 2025 and kept a stale capital-expenditure fact out of the valuation. The CRWV review records each join change, including its historical missing-tax-input limit. `Same` means the component and joined reports match, not that an unreviewed claim is supported.
+The three-column reviews are [NVDA](lab09-three-column.md) and [CRWV](lab09-crwv-three-column.md). For the partner-selected NVDA case, the join preserved filing-backed annual facts, added the worksheet view, official close, liquidity result, and spinoff fields marked not applicable. It corrected an over-specific Groq date to December 2025 and kept a stale capital-expenditure fact out of the valuation. The CRWV review records each join change and correctly preserves the old run's missing-tax-input limit. The current tax-effected operating-income method applies to new runs; it does not rewrite the historical CRWV worksheet. `Same` means the component and joined reports match, not that an unreviewed claim is supported.
 
 ## Roles and contributions
 
