@@ -194,6 +194,15 @@ the official close, close date, and close source. It does not publish a site.
 .venv/bin/python lab05_page.py
 ```
 
+## Fresh-clone test
+
+On December 1, 2026, Brody Oliver, who did not write this README, independently completed the
+fresh-clone test in a new empty folder. He cloned `origin/main`, created the virtual environment,
+installed `requirements.txt`, generated a new company report, and verified the saved Copart run.
+No credentials were copied into the clone or committed. The retained record in
+[audits.md](audits.md) preserves the verification command and result; it does not identify the
+new-report ticker or reproduce its full-run command.
+
 ## Required public-work disclosure before submission
 
 All three team members have reviewed and agreed with this disclosure.

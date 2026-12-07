@@ -87,7 +87,8 @@ the research process tied to saved SEC evidence and the specified market-data so
 
 **Brody Oliver:** I reviewed the factor file and seeker output, recomputed
 factor points, and completed the NVDA and CRWV three-column filing comparisons. I also completed
-the documented fresh-clone run on December 1 and verified the saved Copart run from the README.
+the full fresh-clone run on December 1, generated a new company report without assistance, and
+verified the saved Copart run from the README.
 
 **Gabriel DePalma:** I checked the Honeywell and BioStem filing examples,
 audited the WMT release and timing record, and reviewed the live-record evidence. I focused on
