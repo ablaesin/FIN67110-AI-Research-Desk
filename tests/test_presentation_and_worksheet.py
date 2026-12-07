@@ -48,9 +48,13 @@ class PresentationAndWorksheetTests(unittest.TestCase):
         self.assertIn("spotify:track:5eb1m81iiNRiGP79xYVsno", markup)
         self.assertIn("Nicholas Britell · Succession (Main Title Theme)", markup)
         self.assertIn('id="spotify-toggle"', markup)
+        self.assertIn('id="spotify-expand"', markup)
+        self.assertNotIn('id="spotify-player" class="spotify-card" open', markup)
         self.assertIn("controller.setVolume(.22)", markup)
         self.assertIn("pause(state.controllers[prior])", markup)
         self.assertIn("Paused by you. Research updates will not restart it.", markup)
+        self.assertIn("zheng-alt.jpg", markup)
+        self.assertIn("portrait-completion", markup)
         self.assertGreater(markup.index('id="spotify-player"'), markup.index('</main>'))
         self.assertIn("shell().innerHTML=next.innerHTML", markup)
 
