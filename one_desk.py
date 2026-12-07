@@ -93,6 +93,20 @@ def _has_explicit_valuation_explanation(section: str) -> bool:
     return mentions_worksheet and explains_limit and cites_saved_evidence
 
 
+def _demote_model_rating(section: str) -> str:
+    """Keep the drafted view for traceability without presenting two final ratings."""
+    patterns = (
+        r"(?im)^\s*\*\*Recommendation:\s*(Buy|Hold|Sell|Insufficient\s+Evidence)\*\*\s*$",
+        r"(?im)^\s*\*\*Recommendation\*\*:\s*(Buy|Hold|Sell|Insufficient\s+Evidence)\*\*\s*$",
+        r"(?im)^\s*\*\*(Buy|Hold|Sell|Insufficient\s+Evidence)\*\*(?:\.)?",
+    )
+    for pattern in patterns:
+        revised, count = re.subn(pattern, r"**Model-drafted rating:** \1", section, count=1)
+        if count:
+            return revised
+    return section
+
+
 def reconcile_recommendation_with_worksheet(report: str, evidence: dict) -> str:
     """Add a deterministic valuation review without changing valuation inputs.
 
@@ -144,6 +158,7 @@ def reconcile_recommendation_with_worksheet(report: str, evidence: dict) -> str:
             needs_explanation = False
         if needs_explanation and not _has_explicit_valuation_explanation(section):
             prior = rating or "unstated"
+            section = _demote_model_rating(section)
             prefix = (
                 "\n\n**Recommendation:** Insufficient Evidence\n"
                 "**Rationale:** The model-drafted " + prior +
@@ -156,7 +171,7 @@ def reconcile_recommendation_with_worksheet(report: str, evidence: dict) -> str:
             + relationship + " The worksheet informs the recommendation but does not by itself assign Buy, Hold, or Sell."
         )
     insertion = prefix + "\n" + reconciliation + "\n"
-    return report[:start] + insertion + report[start:]
+    return report[:start] + insertion + section + report[end:]
 
 
 def final_report(run: Path) -> Path:

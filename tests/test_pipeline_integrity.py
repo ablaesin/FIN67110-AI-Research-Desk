@@ -94,6 +94,8 @@ class PipelineIntegrityTests(unittest.TestCase):
         report = "## Investment Recommendation\n\n**Recommendation: Hold**\n**Rationale:** Profitability is strong.\n"
         result = one_desk.reconcile_recommendation_with_worksheet(report, evidence)
         self.assertIn("**Recommendation:** Insufficient Evidence", result)
+        self.assertIn("**Model-drafted rating:** Hold", result)
+        self.assertNotIn("**Recommendation: Hold**", result)
         self.assertIn("Market price: $100.00. Low-case valuation: $40.00. Middle-case valuation: $60.00.", result)
         self.assertIn("material downside evidence", result)
         report_hook.verify_worksheet_valuation_reconciliation(result, evidence)
