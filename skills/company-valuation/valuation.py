@@ -27,7 +27,10 @@ class SourcedValue:
             raise ValuationInputError("each valuation input needs a finite value, date, and source")
 
 
-_FINANCING_WORKING_CAPITAL_WORDS = ("cash", "debt", "borrow", "marketable", "tax payable", "mortgage loan", "escrow")
+_FINANCING_WORKING_CAPITAL_WORDS = (
+    "cash", "debt", "borrow", "marketable", "tax payable", "mortgage loan", "mortgage company", "escrow",
+    "contingent consideration", "acquisition consideration",
+)
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,7 @@ class WorkingCapitalBalance:
 @dataclass(frozen=True)
 class CapitalStructure:
     cash: SourcedValue
+    non_operating_assets: SourcedValue
     total_debt: SourcedValue
     noncontrolling_interests: SourcedValue
     other_claims: SourcedValue
@@ -68,9 +72,29 @@ class CapitalStructure:
     def __post_init__(self) -> None:
         if self.diluted_shares.value <= 0:
             raise ValuationInputError("dated diluted shares must be greater than zero")
-        for field in (self.cash, self.total_debt, self.noncontrolling_interests, self.other_claims):
+        if "weighted-average" in self.diluted_shares.source.lower() or "weighted average" in self.diluted_shares.source.lower():
+            raise ValuationInputError("use shares outstanding or a dated diluted share estimate, not weighted-average EPS shares")
+        for field in (self.cash, self.non_operating_assets, self.total_debt, self.noncontrolling_interests, self.other_claims):
             if field.value < 0:
                 raise ValuationInputError("capital-structure values must be non-negative; use the correct bridge field")
+
+
+@dataclass(frozen=True)
+class FinancialAssetFundingPair:
+    """A captive-finance asset and the debt that funds it.
+
+    Neither item belongs in core working capital.  The asset is carried as a
+    non-operating financial asset and the funding remains debt in the bridge.
+    """
+    financial_asset: SourcedValue
+    associated_debt: SourcedValue
+
+    def __post_init__(self) -> None:
+        if self.financial_asset.value < 0 or self.associated_debt.value < 0:
+            raise ValuationInputError("financial-subsidiary assets and debt must be non-negative")
+
+    def net_financial_asset(self) -> float:
+        return self.financial_asset.value - self.associated_debt.value
 
 
 @dataclass(frozen=True)
@@ -175,7 +199,8 @@ def enterprise_value(base_fcff: float, discount_rate: float, scenario: Scenario,
 
 
 def equity_value_per_share(enterprise: float, structure: CapitalStructure) -> float:
-    equity = enterprise + structure.cash.value - structure.total_debt.value - structure.noncontrolling_interests.value - structure.other_claims.value
+    equity = (enterprise + structure.cash.value + structure.non_operating_assets.value - structure.total_debt.value
+              - structure.noncontrolling_interests.value - structure.other_claims.value)
     return equity / structure.diluted_shares.value
 
 
@@ -186,7 +211,7 @@ def valuation_range(inputs: FinancialInputs, market: MarketInputs, structure: Ca
                                      inputs.capital_expenditures, inputs.current_operating_working_capital,
                                      inputs.prior_operating_working_capital, market.beta, market.risk_free_rate,
                                      market.equity_risk_premium, market.pre_tax_cost_of_debt, market.market_equity_value,
-                                     structure.cash, structure.total_debt, structure.noncontrolling_interests,
+                                     structure.cash, structure.non_operating_assets, structure.total_debt, structure.noncontrolling_interests,
                                      structure.other_claims, structure.diluted_shares), information_cutoff)
     rate, base = wacc(market, structure, inputs.effective_tax_rate.value), fcff(inputs)
     result: dict[str, dict[str, float]] = {}
@@ -194,6 +219,19 @@ def valuation_range(inputs: FinancialInputs, market: MarketInputs, structure: Ca
         ev = enterprise_value(base, rate, scenario)
         result[scenario.name] = {"enterprise_value": ev, "equity_value_per_share": equity_value_per_share(ev, structure), "wacc": rate}
     return result
+
+
+def independently_recomputed_equity_value(base_fcff: float, discount_rate: float, scenario: Scenario,
+                                          structure: CapitalStructure, years: int = 5) -> float:
+    """A separate arithmetic implementation for audit tests and review output."""
+    discounted_cashflows = 0.0
+    for year in range(1, years + 1):
+        discounted_cashflows += base_fcff * (1 + scenario.margin_adjustment) * (1 + scenario.five_year_growth) ** year / (1 + discount_rate) ** year
+    final_cashflow = base_fcff * (1 + scenario.margin_adjustment) * (1 + scenario.five_year_growth) ** years
+    terminal_value = final_cashflow * (1 + scenario.terminal_growth) / (discount_rate - scenario.terminal_growth)
+    enterprise = discounted_cashflows + terminal_value / (1 + discount_rate) ** years
+    return ((enterprise + structure.cash.value + structure.non_operating_assets.value - structure.total_debt.value
+             - structure.noncontrolling_interests.value - structure.other_claims.value) / structure.diluted_shares.value)
 
 
 def sensitivity(inputs: FinancialInputs, structure: CapitalStructure, base_wacc: float,
@@ -221,7 +259,8 @@ def reverse_dcf_growth(observed_equity_value: float, inputs: FinancialInputs, ma
     rate, base = wacc(market, structure, inputs.effective_tax_rate.value), fcff(inputs)
     def implied_equity(growth: float) -> float:
         implied = enterprise_value(base, rate, Scenario("reverse", growth, terminal_growth))
-        return implied + structure.cash.value - structure.total_debt.value - structure.noncontrolling_interests.value - structure.other_claims.value
+        return (implied + structure.cash.value + structure.non_operating_assets.value - structure.total_debt.value
+                - structure.noncontrolling_interests.value - structure.other_claims.value)
     lower_value, upper_value = implied_equity(low), implied_equity(high)
     if not lower_value <= observed_equity_value <= upper_value:
         raise ValuationInputError("observed equity value is outside the stated reverse-DCF growth bounds")

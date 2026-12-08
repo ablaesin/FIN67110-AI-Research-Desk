@@ -21,9 +21,9 @@ def financials(*, operating_income=1_000.0, tax=0.25, da=100.0, capex=120.0, cur
                                      S(current_nwc, "2025-12-31", "10-K"), S(prior_nwc, "2024-12-31", "10-K"))
 
 
-def structure(*, cash=200.0, debt=400.0, nci=20.0, claims=10.0, shares=100.0):
-    return valuation.CapitalStructure(S(cash, "2025-12-31", "10-K"), S(debt, "2025-12-31", "10-K"),
-                                      S(nci, "2025-12-31", "10-K"), S(claims, "2025-12-31", "10-K"),
+def structure(*, cash=200.0, non_operating_assets=0.0, debt=400.0, nci=20.0, claims=10.0, shares=100.0):
+    return valuation.CapitalStructure(S(cash, "2025-12-31", "10-K"), S(non_operating_assets, "2025-12-31", "10-K"),
+                                      S(debt, "2025-12-31", "10-K"), S(nci, "2025-12-31", "10-K"), S(claims, "2025-12-31", "10-K"),
                                       S(shares, "2025-12-31", "10-K cover"))
 
 
@@ -49,9 +49,21 @@ class CompanyValuationTests(unittest.TestCase):
         self.assertEqual(balance.value().value, 130)
         with self.assertRaises(valuation.ValuationInputError):
             valuation.WorkingCapitalBalance({"cash": S(1, "2025-12-31", "10-K")}, {"accounts payable": S(1, "2025-12-31", "10-K")}, {})
+        with self.assertRaises(valuation.ValuationInputError):
+            valuation.WorkingCapitalBalance({"inventory": S(1, "2025-12-31", "10-K")}, {"fairlife contingent consideration": S(1, "2025-12-31", "10-K")}, {})
 
     def test_debt_and_noncontrolling_interests_reduce_equity_value(self):
         self.assertEqual(valuation.equity_value_per_share(2_000.0, structure()), 17.7)
+        self.assertEqual(valuation.equity_value_per_share(2_000.0, structure(non_operating_assets=80.0)), 18.5)
+        with self.assertRaises(valuation.ValuationInputError):
+            valuation.CapitalStructure(S(200, "2025-12-31", "10-K"), S(0, "2025-12-31", "10-K"), S(400, "2025-12-31", "10-K"),
+                                       S(20, "2025-12-31", "10-K"), S(10, "2025-12-31", "10-K"),
+                                       S(100, "2025-12-31", "weighted-average diluted shares"))
+
+    def test_captive_finance_asset_and_funding_stay_together(self):
+        pair = valuation.FinancialAssetFundingPair(S(200.816, "2025-10-31", "10-K mortgage loans held for sale"),
+                                                   S(150.0, "2025-10-31", "10-K mortgage company loan facility"))
+        self.assertAlmostEqual(pair.net_financial_asset(), 50.816)
 
     def test_missing_or_loss_making_inputs_do_not_become_zero(self):
         with self.assertRaises(valuation.ValuationInputError):
@@ -89,6 +101,8 @@ class CompanyValuationTests(unittest.TestCase):
         self.assertLess(result["bear"]["equity_value_per_share"], result["bull"]["equity_value_per_share"])
         grid = valuation.sensitivity(inputs, capital, result["base"]["wacc"], [.02, .03], [-.01, .01], .02)
         self.assertEqual(len(grid), 4)
+        audit_value = valuation.independently_recomputed_equity_value(valuation.fcff(inputs), result["base"]["wacc"], cases[1], capital)
+        self.assertAlmostEqual(audit_value, result["base"]["equity_value_per_share"])
         observed = valuation.enterprise_value(valuation.fcff(inputs), result["base"]["wacc"], valuation.Scenario("observed", .03, .02)) + 200 - 400 - 20 - 10
         implied = valuation.reverse_dcf_growth(observed, inputs, assumptions, capital, .02)
         self.assertGreater(implied, -.20)
