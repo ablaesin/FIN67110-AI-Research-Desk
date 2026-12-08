@@ -229,11 +229,61 @@ ANNUAL_TAGS: dict[str, tuple[str, ...]] = {
     "long_term_debt": ("LongTermDebtNoncurrent", "LongTermDebtAndFinanceLeaseObligationsNoncurrent"),
 }
 
+# These inputs are collected for a later, company-specific valuation layer.
+# They deliberately do not change the course worksheet's annual_numbers schema
+# or its calculations.  Flows are selected only from one fiscal-year filing;
+# balance-sheet facts are selected at that filing's fiscal year end.
+VALUATION_FLOW_TAGS: dict[str, tuple[str, ...]] = {
+    "revenue": ANNUAL_TAGS["revenue"],
+    "operating_income": ANNUAL_TAGS["operating_income"],
+    "cash_from_operations": ANNUAL_TAGS["cash_from_operations"],
+    "depreciation_and_amortization": ANNUAL_TAGS["depreciation_and_amortization"],
+    "capital_expenditures": ANNUAL_TAGS["capital_expenditures"],
+}
+
+BALANCE_SHEET_TAGS: dict[str, tuple[str, ...]] = {
+    "cash_and_cash_equivalents": ("CashAndCashEquivalentsAtCarryingValue",),
+    "short_term_investments": ("ShortTermInvestments", "MarketableSecuritiesCurrent", "AvailableForSaleSecuritiesDebtSecuritiesCurrent"),
+    "accounts_receivable_current": ("AccountsReceivableNetCurrent", "AccountsNotesAndLoansReceivableNetCurrent"),
+    "inventory": ("InventoryNet", "InventoryFinishedGoodsNetOfReserves"),
+    "other_current_assets": ("OtherCurrentAssets",),
+    "accounts_payable_current": ("AccountsPayableCurrent", "AccountsPayableTradeCurrent", "AccountsPayableAndAccruedLiabilitiesCurrent"),
+    "accrued_liabilities_current": ("AccruedLiabilitiesCurrent",),
+    "current_debt": ("ShortTermBorrowings", "OtherShortTermBorrowings", "LongTermDebtCurrent", "LongTermDebtAndFinanceLeaseObligationsCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent"),
+    "long_term_debt": ("LongTermDebtNoncurrent", "LongTermDebtAndFinanceLeaseObligationsNoncurrent", "LongTermDebtAndCapitalLeaseObligations", "ConvertibleDebtNoncurrent"),
+    "noncontrolling_interests": ("NoncontrollingInterestInConsolidatedEntity", "MinorityInterest"),
+}
+
+EFFECTIVE_TAX_RATE_TAGS = ("EffectiveIncomeTaxRateContinuingOperations",)
+CURRENT_SHARES_TAGS = ("EntityCommonStockSharesOutstanding", "EntityCommonSharesOutstanding")
+
 
 def fact_units(facts: dict[str, Any], tag: str) -> list[dict[str, Any]]:
     item = facts.get("facts", {}).get("us-gaap", {}).get(tag, {})
     units = item.get("units", {})
     return [fact for series in units.values() for fact in series]
+
+
+def namespace_fact_units(facts: dict[str, Any], namespace: str, tag: str) -> list[dict[str, Any]]:
+    """Return facts from a named SEC taxonomy without silently crossing namespaces."""
+    item = facts.get("facts", {}).get(namespace, {}).get(tag, {})
+    units = item.get("units", {})
+    return [fact for series in units.values() for fact in series]
+
+
+def record_from_fact(label: str, fact: dict[str, Any], *, source_type: str = "reported") -> dict[str, Any]:
+    """Keep every saved valuation input traceable to one SEC XBRL fact."""
+    return {
+        "label": label,
+        "value": fact["val"],
+        "unit": fact.get("unit", ""),
+        "tag": fact["tag"],
+        "period_end": fact.get("end"),
+        "filed": fact.get("filed"),
+        "accession": fact.get("accn"),
+        "form": fact.get("form"),
+        "source_type": source_type,
+    }
 
 
 def pick_annual_fact(facts: dict[str, Any], tags: tuple[str, ...], as_of: str | None = None,
@@ -266,16 +316,35 @@ def number_record(facts: dict[str, Any], label: str, tags: tuple[str, ...], as_o
     fact = pick_annual_fact(facts, tags, as_of=as_of, period_end=period_end)
     if not fact:
         return None
-    return {
-        "label": label,
-        "value": fact["val"],
-        "unit": fact.get("unit", ""),
-        "tag": fact["tag"],
-        "period_end": fact.get("end"),
-        "filed": fact.get("filed"),
-        "accession": fact.get("accn"),
-        "form": fact.get("form"),
-    }
+    return record_from_fact(label, fact)
+
+
+def pick_instant_fact(facts: dict[str, Any], tags: tuple[str, ...], *, as_of: str | None = None,
+                      period_end: str | None = None, namespace: str = "us-gaap") -> dict[str, Any] | None:
+    """Pick an instant fact reported in the selected annual filing period.
+
+    Unlike an income-statement or cash-flow fact, a balance-sheet fact has no
+    start date.  It must still be from an annual SEC filing available by the
+    release cutoff and, when supplied, from the same fiscal year end.
+    """
+    candidates: list[dict[str, Any]] = []
+    for tag in tags:
+        for fact in namespace_fact_units(facts, namespace, tag):
+            if (fact.get("form") in {"10-K", "10-12B", "10-12B/A", "10"}
+                    and fact.get("fp") == "FY"
+                    and not fact.get("start")
+                    and (not as_of or fact.get("filed", "") <= as_of)
+                    and (not period_end or fact.get("end") == period_end)):
+                candidates.append({**fact, "tag": tag})
+    if not candidates:
+        return None
+    return sorted(candidates, key=lambda item: (item.get("end", ""), item.get("filed", "")), reverse=True)[0]
+
+
+def instant_record(facts: dict[str, Any], label: str, tags: tuple[str, ...], *, as_of: str | None = None,
+                   period_end: str | None = None, namespace: str = "us-gaap") -> dict[str, Any] | None:
+    fact = pick_instant_fact(facts, tags, as_of=as_of, period_end=period_end, namespace=namespace)
+    return record_from_fact(label, fact) if fact else None
 
 
 def annual_numbers(facts: dict[str, Any], as_of: str | None = None) -> dict[str, dict[str, Any]]:
@@ -367,6 +436,119 @@ def annual_revenue_history(facts: dict[str, Any], as_of: str | None = None) -> l
                 rows.append({**fact, "tag": tag})
     unique = {(row.get("end"), row.get("val")): row for row in rows}
     return sorted(unique.values(), key=lambda row: row.get("end", ""), reverse=True)[:2]
+
+
+def annual_metric_history(facts: dict[str, Any], label: str, tags: tuple[str, ...], *, as_of: str | None = None,
+                          limit: int = 3) -> list[dict[str, Any]]:
+    """Return up to three reported annual observations without mixing fiscal years."""
+    rows: list[dict[str, Any]] = []
+    for tag in tags:
+        for fact in fact_units(facts, tag):
+            if (fact.get("form") in {"10-K", "10-12B", "10-12B/A", "10"}
+                    and fact.get("fp") == "FY"
+                    and (not as_of or fact.get("filed", "") <= as_of)):
+                rows.append({**fact, "tag": tag})
+    # Amendments and duplicate contexts can repeat an annual observation. Keep
+    # the latest filing for each fiscal-year value, then retain the latest years.
+    unique = {(row.get("end"), row.get("val")): row for row in rows}
+    ordered = sorted(unique.values(), key=lambda row: (row.get("end", ""), row.get("filed", "")), reverse=True)
+    return [record_from_fact(label, row) for row in ordered[:limit]]
+
+
+def valuation_tax_inputs(numbers: dict[str, dict[str, Any]], facts: dict[str, Any], *, as_of: str | None = None,
+                         period_end: str | None = None) -> dict[str, Any]:
+    """Describe usable tax evidence without inventing a rate for a loss company.
+
+    Some issuers, including TOL, report a consolidated effective tax rate but
+    omit the consolidated pre-tax total from SEC companyfacts.  The reported
+    rate is still a sourceable financial input for a later NOPAT calculation.
+    It is never used here to alter the course worksheet.
+    """
+    operating = numbers.get("operating_income")
+    tax = numbers.get("income_tax_expense")
+    pre_tax = numbers.get("income_before_income_taxes")
+    result: dict[str, Any] = {
+        "operating_income": operating,
+        "income_tax_expense": tax,
+        "income_before_income_taxes": pre_tax,
+        "tax_treatment": "not_available",
+        "effective_tax_rate": None,
+        "effective_tax_rate_source": None,
+    }
+    if not operating:
+        return result
+    if float(operating["value"]) <= 0:
+        result["tax_treatment"] = "loss_making_no_normalized_tax_rate"
+        result["limitation"] = "Operating income is non-positive. A reported effective tax rate is not treated as a normal NOPAT tax rate."
+        return result
+    aligned = all((tax, pre_tax)) and len({item.get("period_end") for item in (operating, tax, pre_tax)}) == 1 and len({item.get("accession") for item in (operating, tax, pre_tax)}) == 1
+    if aligned and float(pre_tax["value"]) > 0 and 0 <= float(tax["value"]) <= float(pre_tax["value"]):
+        rate = float(tax["value"]) / float(pre_tax["value"])
+        result.update({
+            "tax_treatment": "profitable_calculated_effective_tax_rate",
+            "effective_tax_rate": rate,
+            "effective_tax_rate_source": "income_tax_expense / income_before_income_taxes",
+        })
+        return result
+    reported_rate = number_record(facts, "effective_tax_rate", EFFECTIVE_TAX_RATE_TAGS, as_of=as_of,
+                                  period_end=period_end)
+    if reported_rate and 0 <= float(reported_rate["value"]) <= 1:
+        result.update({
+            "tax_treatment": "profitable_reported_effective_tax_rate",
+            "effective_tax_rate": float(reported_rate["value"]),
+            "effective_tax_rate_source": "reported EffectiveIncomeTaxRateContinuingOperations",
+            "reported_effective_tax_rate": reported_rate,
+            "limitation": "A consolidated pre-tax income fact was not available in SEC companyfacts; the reported annual effective tax rate is retained instead.",
+        })
+        return result
+    result["tax_treatment"] = "profitable_tax_rate_not_available"
+    result["limitation"] = "No aligned calculated or reported annual effective tax rate is available."
+    return result
+
+
+def valuation_inputs(facts: dict[str, Any], numbers: dict[str, dict[str, Any]], *, as_of: str | None,
+                     release: dict[str, Any]) -> dict[str, Any]:
+    """Collect traceable, non-model valuation inputs for a later phase.
+
+    This function is evidence collection only. It does not calculate a value,
+    select a discount rate, or change the existing course worksheet.
+    """
+    period_end = numbers.get("revenue", {}).get("period_end")
+    annual_history = {
+        label: annual_metric_history(facts, label, tags, as_of=as_of)
+        for label, tags in VALUATION_FLOW_TAGS.items()
+    }
+    balance_sheet = {
+        label: instant_record(facts, label, tags, as_of=as_of, period_end=period_end)
+        for label, tags in BALANCE_SHEET_TAGS.items()
+    }
+    # A current outstanding-share fact is an instant DEI fact. It is distinct
+    # from the weighted-average diluted EPS denominator retained in annual_numbers.
+    current_shares = instant_record(facts, "current_common_shares_outstanding", CURRENT_SHARES_TAGS,
+                                    as_of=as_of, namespace="dei")
+    working_capital = {
+        "definition": "Reported components only; no operating-working-capital proxy is calculated in Phase 1.",
+        "current_operating_assets": {key: balance_sheet[key] for key in (
+            "accounts_receivable_current", "inventory", "other_current_assets") if balance_sheet.get(key)},
+        "current_operating_liabilities": {key: balance_sheet[key] for key in (
+            "accounts_payable_current", "accrued_liabilities_current") if balance_sheet.get(key)},
+        "cash_excluded_from_operating_working_capital": balance_sheet.get("cash_and_cash_equivalents"),
+        "current_debt_excluded_from_operating_working_capital": balance_sheet.get("current_debt"),
+    }
+    return {
+        "version": 1,
+        "information_cutoff": {
+            "release_filing_date": as_of,
+            "release_acceptance_timestamp": release.get("acceptanceDateTime"),
+            "precision_limit": "SEC companyfacts provides filing dates. Same-day filing-time ordering requires accession-level review before a future valuation uses it.",
+        },
+        "fiscal_period_end": period_end,
+        "annual_history": annual_history,
+        "balance_sheet": balance_sheet,
+        "working_capital": working_capital,
+        "current_common_shares_outstanding": current_shares,
+        "tax": valuation_tax_inputs(numbers, facts, as_of=as_of, period_end=period_end),
+    }
 
 
 def model_call(client: genai.Client, role: str, task: str, context: dict[str, Any], expected_output: str, role_instructions: str = "") -> str:
@@ -495,6 +677,7 @@ def main() -> None:
     facts = get_json(session, f"{SEC_DATA}/api/xbrl/companyfacts/CIK{cik}.json")
     numbers = annual_numbers(facts, as_of=historical_as_of)
     add_prior_year_equity(facts, numbers, as_of=historical_as_of)
+    financial_inputs = valuation_inputs(facts, numbers, as_of=historical_as_of, release=release)
     if args.sec_acceptance_time:
         release["acceptanceDateTime"] = args.sec_acceptance_time
     release_time, release_time_source, release_time_fallback = earnings_release_time(release, release_text)
@@ -554,6 +737,7 @@ def main() -> None:
         "company": name,
         "sources": sources,
         "annual_numbers": numbers,
+        "financial_inputs": financial_inputs,
         "ratios_calculated_in_code": ratios,
         "revenue_history": revenue_history,
         "price": {"value": args.price, "date": args.price_date, "source": args.price_source,
