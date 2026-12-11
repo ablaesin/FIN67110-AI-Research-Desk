@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Return derived, point-in-time CRSP market inputs without saving raw CRSP rows.
+"""Return derived, point-in-time WRDS market inputs without saving raw rows.
 
 This file is run with a separate Python environment that contains the WRDS
 client.  It reads a local ``~/.pgpass`` entry for its *username only*; libpq
@@ -24,7 +24,11 @@ from zoneinfo import ZoneInfo
 HOST = "wrds-pgdata.wharton.upenn.edu"
 PORT = "9737"
 DATABASE = "wrds"
-DAILY_TABLE = "crsp.stkdlysecuritydata"
+# CRSP supplies the matched monthly total-return series for beta.  Its daily
+# CIZ history in this account ends in 2025, so current point-in-time closes
+# and volume come from the authorized Compustat North America daily-security
+# table.  The two sources are named separately in the output.
+COMPUSTAT_DAILY_TABLE = "comp.secd"
 MONTHLY_TABLE = "crsp.stkmthsecuritydata"
 MONTHLY_INDEX_TABLE = "crsp.wrds_monthlyindexret_query"
 LOOKBACK_SESSIONS = 20
@@ -134,12 +138,12 @@ def fetch(ticker: str, release_timestamp: str, *, beta_only: bool = False) -> di
     close_cutoff = cutoff_date(release_timestamp)
     db = connection()
     try:
-        daily_latest = latest_date(db, DAILY_TABLE, "dlycaldt")
+        compustat_daily_latest = latest_date(db, COMPUSTAT_DAILY_TABLE, "datadate")
         monthly_latest = latest_date(db, MONTHLY_TABLE, "mthcaldt")
         index_latest = latest_date(db, MONTHLY_INDEX_TABLE, "mthcaldt")
-        if close_cutoff > daily_latest and not beta_only:
+        if close_cutoff > compustat_daily_latest and not beta_only:
             raise WRDSMarketError(
-                f"Authorized CRSP daily data ends {daily_latest.isoformat()}, before the required pre-release close on {close_cutoff.isoformat()}. "
+                f"Authorized Compustat daily data ends {compustat_daily_latest.isoformat()}, before the required pre-release close on {close_cutoff.isoformat()}. "
                 "No price was substituted. Supply an authorized current market-data source."
             )
         identity_cutoff = min(close_cutoff, monthly_latest)
@@ -149,21 +153,32 @@ def fetch(ticker: str, release_timestamp: str, *, beta_only: bool = False) -> di
         selected_day: date | None = None
         dollars: list[float] = []
         if not beta_only:
+            # Select the one current Compustat primary issue at the cutoff.
+            # Refuse ambiguity rather than combining several listed classes.
+            issues = db.raw_sql(
+                f"""SELECT DISTINCT gvkey, iid FROM {COMPUSTAT_DAILY_TABLE}
+                    WHERE upper(tic) = %(ticker)s AND datadate = %(cutoff)s
+                      AND prccd IS NOT NULL AND cshtrd IS NOT NULL""",
+                params={"ticker": ticker, "cutoff": close_cutoff},
+            )
+            if len(issues) != 1:
+                raise WRDSMarketError(f"Compustat returned {len(issues)} eligible issues for {ticker} on {close_cutoff.isoformat()}; no close was selected.")
+            issue = issues.iloc[0]
             daily = db.raw_sql(
-                f"""SELECT dlycaldt, dlyclose, dlyvol
-                    FROM {DAILY_TABLE}
-                    WHERE permno = %(permno)s AND dlycaldt <= %(cutoff)s
-                      AND dlyclose IS NOT NULL AND dlyvol IS NOT NULL
-                    ORDER BY dlycaldt DESC LIMIT %(limit)s""",
-                params={"permno": permno, "cutoff": close_cutoff, "limit": LOOKBACK_SESSIONS},
+                f"""SELECT datadate, prccd, cshtrd
+                    FROM {COMPUSTAT_DAILY_TABLE}
+                    WHERE gvkey = %(gvkey)s AND iid = %(iid)s AND datadate <= %(cutoff)s
+                      AND prccd IS NOT NULL AND cshtrd IS NOT NULL
+                    ORDER BY datadate DESC LIMIT %(limit)s""",
+                params={"gvkey": issue.gvkey, "iid": issue.iid, "cutoff": close_cutoff, "limit": LOOKBACK_SESSIONS},
             )
             if daily.empty or len(daily) < LOOKBACK_SESSIONS:
-                raise WRDSMarketError(f"CRSP has fewer than {LOOKBACK_SESSIONS} usable daily closes and volumes for {ticker} before the release.")
+                raise WRDSMarketError(f"Compustat has fewer than {LOOKBACK_SESSIONS} usable daily closes and volumes for {ticker} before the release.")
             selected = daily.iloc[0]
-            selected_day = as_date(selected["dlycaldt"])
+            selected_day = as_date(selected["datadate"])
             if selected_day != close_cutoff:
-                raise WRDSMarketError(f"CRSP has no regular-session close for {ticker} on the required cutoff date {close_cutoff.isoformat()}.")
-            dollars = [abs(float(row.dlyclose)) * float(row.dlyvol) for row in daily.itertuples(index=False)]
+                raise WRDSMarketError(f"Compustat has no regular-session close for {ticker} on the required cutoff date {close_cutoff.isoformat()}.")
+            dollars = [abs(float(row.prccd)) * float(row.cshtrd) for row in daily.itertuples(index=False)]
         beta_end = min(last_completed_month(close_cutoff), monthly_latest, index_latest)
         returns = db.raw_sql(
             f"""SELECT s.mthcaldt, s.mthret, i.vwretd
@@ -187,14 +202,14 @@ def fetch(ticker: str, release_timestamp: str, *, beta_only: bool = False) -> di
                      "start": as_date(start).isoformat(), "end": as_date(end).isoformat(),
                      "stale_at_release": beta_end < last_completed_month(close_cutoff),
                      "method": "OLS slope of matched monthly total returns; covariance(company, benchmark) / variance(benchmark)"},
-            "coverage": {"daily_latest": daily_latest.isoformat(), "monthly_latest": monthly_latest.isoformat(), "index_latest": index_latest.isoformat()},
+            "coverage": {"compustat_daily_latest": compustat_daily_latest.isoformat(), "crsp_monthly_latest": monthly_latest.isoformat(), "crsp_index_latest": index_latest.isoformat()},
         }
         if selected is not None and daily is not None and selected_day is not None:
-            result["close"] = {"value": float(selected["dlyclose"]), "date": selected_day.isoformat(),
-                               "source": "WRDS CRSP CIZ daily security data; regular-session close before earnings-release timestamp"}
+            result["close"] = {"value": float(selected["prccd"]), "date": selected_day.isoformat(),
+                               "source": "WRDS Compustat North America daily security data; regular-session close before earnings-release timestamp"}
             result["liquidity"] = {"average_daily_dollar_volume": sum(dollars) / len(dollars), "observations": len(dollars),
-                                   "start": as_date(daily.iloc[-1]["dlycaldt"]).isoformat(), "end": selected_day.isoformat(),
-                                   "method": "CRSP daily close × daily share volume; mean of the final 20 sessions through the selected close"}
+                                   "start": as_date(daily.iloc[-1]["datadate"]).isoformat(), "end": selected_day.isoformat(),
+                                   "method": "Compustat daily close × daily share volume; mean of the final 20 sessions through the selected close"}
         return result
     finally:
         db.close()
