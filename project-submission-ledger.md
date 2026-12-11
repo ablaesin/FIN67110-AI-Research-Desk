@@ -2,20 +2,23 @@
 
 Team: Abraham Blaesing, Brody Oliver, and Gabriel DePalma.
 
-The latest application snapshot is `996c78986b90a31ad2ca93aafe7f3d0f02e038d3`. The audit snapshot is `a681538b733607400fe3024235f8b7ed360d1090`; the corrected product-manual snapshot is `87325b14cd8b90bd9930d5184470f4b565fe4918`. The course requires GitHub file or tree permalinks that freeze the submitted state.
+The latest application snapshot is `80a8de0830bb0c201383d7929c0d631fbf37ab85`. The audit snapshot is `a681538b733607400fe3024235f8b7ed360d1090`; the corrected product-manual snapshot is `87325b14cd8b90bd9930d5184470f4b565fe4918`. The course requires GitHub file or tree permalinks that freeze the submitted state.
 
 Final stabilization was merged into the application snapshot above. See
 [`final-validation.md`](final-validation.md) for the testing record and its limits.
+The final-report formatter in this snapshot places the recommendation first,
+renders the fixed financial criterion scores as a table, and keeps filing tags
+in the evidence appendix.
 
-1. Desk: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/996c78986b90a31ad2ca93aafe7f3d0f02e038d3`
-2. Live record: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/996c78986b90a31ad2ca93aafe7f3d0f02e038d3/runs/live`
+1. Desk: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/80a8de0830bb0c201383d7929c0d631fbf37ab85`
+2. Live record: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/80a8de0830bb0c201383d7929c0d631fbf37ab85/runs/live`
 3. Audits: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/a681538b733607400fe3024235f8b7ed360d1090/audits.md`
 4. Product manual: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/87325b14cd8b90bd9930d5184470f4b565fe4918/manual.md`
 5. Presentation session: confirmed by the team. The session number and date are not recorded in this repository.
 
 ## Current public evidence before the final push
 
-- [Latest application snapshot](https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/996c78986b90a31ad2ca93aafe7f3d0f02e038d3)
+- [Latest application snapshot](https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/80a8de0830bb0c201383d7929c0d631fbf37ab85)
 - [AMPX original qualifying artifact](https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/6d2a5960749e/runs/ampx-20261111T183626Z/verified_report.md)
 - [WMT original qualifying report](https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/ca052931b6e19c9a5de22ecb9eb00d2d3f2d8227/runs/live/wmt-20261119T140341Z/final_report.md)
 - [CPRT original qualifying report](https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/416c231f0a74aecf1e200307c6d139ee6baf7213/runs/live/cprt-20261201T140302Z/final_report.md)
