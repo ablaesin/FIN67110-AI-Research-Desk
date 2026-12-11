@@ -115,9 +115,10 @@ def relative_multiples(db: Any, ticker: str, peers: list[str], cutoff: date) -> 
     if not symbols:
         raise WRDSMarketError("No valid tickers were supplied for relative-valuation retrieval.")
     query = """
-        SELECT tic, datadate, prcc_f, epspx, csho, sale, gp, dlc, dltt, che
+        SELECT tic, datadate, pdate, prcc_f, epspx, csho, sale, gp, dlc, dltt, che
         FROM comp.funda
         WHERE tic = ANY(%(symbols)s) AND datadate <= %(cutoff)s
+          AND pdate IS NOT NULL AND pdate <= %(cutoff)s
           AND indfmt = 'INDL' AND datafmt = 'STD' AND popsrc = 'D' AND consol = 'C'
         ORDER BY tic, datadate DESC
     """
@@ -163,8 +164,8 @@ def relative_multiples(db: Any, ticker: str, peers: list[str], cutoff: date) -> 
         }
     return {
         "source": "WRDS Compustat annual fundamentals and fiscal-year closing prices",
-        "method": "five most recent fiscal observations through the valuation cutoff; P/E = fiscal-year closing price / basic EPS; P/S = fiscal-year closing price × shares outstanding / revenue; EV/revenue and EV/gross profit = market capitalization plus debt less cash divided by the stated metric; P/E screened to 3x–80x",
-        "information_limit": "Compustat funda does not provide a filing-time availability field. This is a historical and peer relative-valuation cross-check, not a point-in-time controlling intrinsic valuation.",
+        "method": "five most recent fiscal observations whose Compustat publication date (pdate) is on or before the valuation cutoff; P/E = fiscal-year closing price / basic EPS; P/S = fiscal-year closing price × shares outstanding / revenue; EV/revenue and EV/gross profit = market capitalization plus debt less cash divided by the stated metric; P/E screened to 3x–80x",
+        "information_limit": "Compustat publication dates are used as a point-in-time availability screen. Historical and peer multiples remain market-based valuation inputs, not filing-based intrinsic cash-flow evidence.",
         "target": ticker.upper(), "peers": [item for item in symbols if item != ticker.upper()], "by_ticker": per_ticker,
     }
 

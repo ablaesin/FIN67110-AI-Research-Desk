@@ -41,22 +41,42 @@ Strategy Manager. It writes its evidence and a five-part Markdown report in `run
    .venv/bin/python one_desk.py TICKER
    ```
 
-   SEC does not publish market closes. The ticker-only report therefore marks price,
-   price-dependent valuation, and liquidity as not available unless an authorized
-   source is configured or supplied. Manual price fields and LSEG CSV/XLSX uploads
-   remain the reliable backup options. The browser UI puts them, plus an Exhibit 99.1
-   URL and EDGAR Accepted-time override for the live presentation, in Advanced Options.
+   SEC does not publish market closes. On a computer with authorized WRDS access,
+   the desk automatically derives the last eligible Compustat close, 20-session
+   dollar volume, point-in-time market inputs, and a matched monthly beta. It reads
+   credentials only from the local `~/.pgpass` file. It does not write credentials,
+   raw WRDS rows, or proprietary exports into a run or Git. If WRDS is unavailable,
+   an LSEG CSV/XLSX upload remains a validated backup; the desk never invents price
+   or liquidity data. The browser UI keeps manual Exhibit 99.1 and EDGAR Accepted-time
+   overrides for presentation use.
 
-   Optional automated LSEG retrieval needs the LSEG Data Library, an App Key, the
-   LSEG Workspace Desktop application running on the same computer, and an account
-   entitled to the requested price and volume fields. Set `LSEG_APP_KEY` in `.env` and
-   install/configure the vendor library locally; browser-only Workspace is not enough.
    This repository does not store an App Key, credentials, or vendor data. It starts
    and shows both visual themes without `assets/local-only/`; those local images are
    optional presentation assets.
 
 The report file begins with the filing accession numbers and run time. The matching
 `evidence.json` preserves each XBRL tag, period, accession number, and calculation.
+
+## Current valuation framework
+
+The original owner-cash-flow worksheet remains a course-method benchmark. It does
+not control the final investment rating when a complete company-specific valuation
+is available. For nonfinancial operating companies, the desk uses dated reported
+financials to create forward earnings and revenue multiple cases. Profitable
+companies use forward P/E and P/S; loss-making operating companies use forward
+EV/revenue and EV/gross-profit when a dated debt-and-cash bridge is available.
+The target's own five-year distribution supplies bear, base, and bull multiples.
+Selected-peer medians are visible cross-checks, not unreviewed blends.
+
+The desk screens Compustat annual observations by `pdate` at or before the release
+cutoff. It labels the resulting relative values as market-based inputs and retains
+their date range, source, and method in saved evidence. A fully sourced FCFF model
+is an independent 35% cross-check only when its complete working-capital and
+enterprise-to-equity bridge is available. Financial institutions retain the
+separate residual-income path because regulatory capital and book value are central
+to that business model. Final reports show the scenario values, method, key dated
+growth and multiple inputs, and any consistency-review trigger. These estimates are
+not price targets or investment advice.
 
 ## Checkpoint 1 audit
 

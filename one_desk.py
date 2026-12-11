@@ -326,6 +326,33 @@ def final_report(run: Path) -> Path:
         elif isinstance(valuation.get("cost_of_equity"), (int, float)):
             details += f"CAPM cost of equity: {float(valuation['cost_of_equity']) * 100:.2f}%. "
         details += f"Scenarios: {stated_cases}. "
+        assumptions = valuation.get("assumptions", {})
+        if isinstance(assumptions, dict):
+            trace = []
+            for key, label in (
+                ("historical_revenue_cagr", "reported revenue CAGR"),
+                ("historical_net_income_cagr", "reported net-income CAGR"),
+                ("annual_revenue_guidance_growth", "annual consolidated-revenue guidance"),
+                ("selected_forward_growth_anchor", "selected forward-growth anchor"),
+            ):
+                value = assumptions.get(key)
+                if isinstance(value, (int, float)):
+                    trace.append(f"{label} {float(value) * 100:.2f}%")
+            target = assumptions.get("target_historical_multiples")
+            if isinstance(target, dict):
+                for metric, label in (("earnings_multiple", "target historical P/E median"),
+                                      ("revenue_multiple", "target historical P/S median"),
+                                      ("ev_revenue_multiple", "target historical EV/revenue median"),
+                                      ("ev_gross_profit_multiple", "target historical EV/gross-profit median")):
+                    item = target.get(metric)
+                    median = item.get("median") if isinstance(item, dict) else None
+                    if isinstance(median, (int, float)):
+                        trace.append(f"{label} {float(median):.2f}x")
+            bridge = assumptions.get("net_debt_for_ev_bridge")
+            if isinstance(bridge, (int, float)):
+                trace.append(f"net debt used in EV bridge ${float(bridge) / 1_000_000_000:.3f}B")
+            if trace:
+                details += "Traceable inputs: " + "; ".join(trace) + ". "
         if isinstance(valuation.get("reverse_dcf_five_year_fcff_growth"), (int, float)):
             details += f"Reverse-DCF five-year FCFF growth implied by the observed price: {float(valuation['reverse_dcf_five_year_fcff_growth']) * 100:.2f}%."
         else:

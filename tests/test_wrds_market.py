@@ -8,6 +8,8 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
+import pandas as pd
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import desk
@@ -46,6 +48,26 @@ class WRDSMarketTests(unittest.TestCase):
         with patch.object(desk, "wrds_python", return_value=Path("/private/wrds-python")), patch("subprocess.run", return_value=completed):
             with self.assertRaisesRegex(desk.MarketDataServiceError, "data ends"):
                 desk.automatic_wrds_market_data("KO", __import__("datetime").datetime.fromisoformat("2026-10-27T10:00:00-04:00"))
+
+    def test_relative_multiples_require_compustat_publication_date_at_cutoff(self) -> None:
+        """The query, not an after-the-fact filter, must block look-ahead data."""
+        class Database:
+            def __init__(self):
+                self.query = ""
+                self.params = None
+
+            def raw_sql(self, query, params):
+                self.query, self.params = query, params
+                return pd.DataFrame([
+                    {"tic": "TEST", "datadate": "2025-12-31", "pdate": "2026-02-15", "prcc_f": 20,
+                     "epspx": 2, "csho": 10, "sale": 100, "gp": 40, "dlc": 1, "dltt": 4, "che": 2},
+                ])
+
+        database = Database()
+        result = wrds_market.relative_multiples(database, "TEST", [], date(2026, 2, 15))
+        self.assertIn("pdate IS NOT NULL AND pdate <= %(cutoff)s", database.query)
+        self.assertEqual(database.params["cutoff"], date(2026, 2, 15))
+        self.assertEqual(result["by_ticker"]["TEST"]["earnings_multiple"]["median"], 10)
 
 
 if __name__ == "__main__":

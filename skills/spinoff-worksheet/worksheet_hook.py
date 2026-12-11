@@ -54,7 +54,9 @@ def verify(path: Path) -> None:
         if "[computed: annual_numbers.net_income + depreciation - annual_numbers.capital_expenditures]" in line:
             fail(line_no, "owner cash flow improperly substitutes net income for after-tax operating income")
         if "[computed: after_tax_operating_income + annual_numbers.depreciation_and_amortization - annual_numbers.capital_expenditures]" in line:
-            stated = re.search(r":\s*(\$-?[\d,]+|\$?-[\d,]+(?:\.\d+)?)", line)
+            # ``money`` writes a negative value as "-$1". Accept each
+            # display form without turning the sign into a hook failure.
+            stated = re.search(r":\s*(-?\$[\d,]+(?:\.\d+)?|\$-?[\d,]+(?:\.\d+)?)", line)
             expected = calculated_value(evidence, "owner_cash_flow")
             if expected is None or not stated or abs(number(stated.group(1)) - expected) > 0.5:
                 fail(line_no, "owner cash flow is not the saved after-tax-operating-income calculation")

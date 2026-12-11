@@ -140,6 +140,11 @@ def sec_session() -> requests.Session:
 
 def gemini_client() -> genai.Client:
     """Create a bounded client so a provider issue cannot hold the desk UI forever."""
+    # A resumed workflow can start at an agent node in a new process. Load the
+    # ignored local configuration only when a real client is required. Tests
+    # that replace this factory do not need credentials.
+    if not os.environ.get("API_KEY"):
+        load_env()
     return genai.Client(api_key=os.environ["API_KEY"], http_options={"timeout": GEMINI_TIMEOUT_MS})
 
 

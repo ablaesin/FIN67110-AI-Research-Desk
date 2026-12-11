@@ -66,6 +66,49 @@ class CompanyValuationServiceTests(unittest.TestCase):
         self.assertTrue(result["valuation_consistency_review"]["material_discrepancy"])
         self.assertAlmostEqual(result["valuation_consistency_review"]["threshold"], .30)
 
+    def test_forward_comparable_scenarios_are_economically_ordered(self) -> None:
+        evidence = _base_evidence(net_income=120, operating_income=150, revenue=1000, equity=800, cfo=105, capex=15)
+        evidence["ticker"] = "TEST"
+        evidence["relative_valuation"] = {
+            "target": "TEST", "peers": ["LOWMULT"], "by_ticker": {
+                "TEST": {"earnings_multiple": {"p25": 10, "median": 15, "p75": 20, "observations": 5},
+                         "revenue_multiple": {"p25": 1, "median": 2, "p75": 3, "observations": 5}},
+                "LOWMULT": {"earnings_multiple": {"p25": 2, "median": 3, "p75": 4, "observations": 5},
+                            "revenue_multiple": {"p25": .2, "median": .3, "p75": .4, "observations": 5}},
+            },
+        }
+        result = company_valuation_service.build(evidence)
+        values = [result["scenarios"][name]["equity_value_per_share"] for name in ("bear", "base", "bull")]
+        self.assertLess(values[0], values[1])
+        self.assertLess(values[1], values[2])
+
+    def test_profitable_forward_case_uses_disclosed_seventy_thirty_weights(self) -> None:
+        evidence = _base_evidence(net_income=120, operating_income=150, revenue=1000, equity=800, cfo=105, capex=15)
+        evidence["ticker"] = "TEST"
+        evidence["relative_valuation"] = {
+            "target": "TEST", "peers": [], "by_ticker": {
+                "TEST": {"earnings_multiple": {"p25": 10, "median": 10, "p75": 10},
+                         "revenue_multiple": {"p25": 2, "median": 2, "p75": 2}},
+            },
+        }
+        result = company_valuation_service.build(evidence)
+        base = result["scenarios"]["base"]
+        expected = .70 * base["forward_earnings_value"] + .30 * base["forward_revenue_value"]
+        self.assertAlmostEqual(base["equity_value_per_share"], expected)
+
+    def test_segment_or_product_growth_is_not_consolidated_annual_guidance(self) -> None:
+        evidence = {"earnings_release_excerpt": (
+            "For the full-year fiscal 2027, product revenue is expected to grow 39%. "
+            "Microsoft Cloud revenue increased 31% in the quarter."
+        )}
+        self.assertIsNone(company_valuation_service._guidance_growth(evidence))
+
+    def test_consolidated_annual_revenue_guidance_is_retained(self) -> None:
+        evidence = {"earnings_release_excerpt": (
+            "For the full year, consolidated revenue is expected to grow 8%."
+        )}
+        self.assertAlmostEqual(company_valuation_service._guidance_growth(evidence), .08)
+
 
 def _base_evidence(*, net_income, operating_income, revenue, equity, cfo, capex, cash=100, investments=None, long_debt=None):
     """Minimal dated evidence; intentionally omits full FCFF bridge inputs."""

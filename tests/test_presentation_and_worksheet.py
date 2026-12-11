@@ -94,6 +94,20 @@ class PresentationAndWorksheetTests(unittest.TestCase):
             markup = lab05_page.overview(run, None)
         self.assertIn("Free cash flow is unavailable because aligned annual cash from operations and capital expenditures are required.", markup)
 
+    def test_worksheet_hook_accepts_a_negative_computed_owner_cash_flow(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            (run / "evidence.json").write_text(json.dumps({
+                "worksheet_calculations": {"owner_cash_flow": -12.5},
+            }), encoding="utf-8")
+            output = run / "worksheet.md"
+            output.write_text(
+                "owner cash flow: -$12.50 = $10.00 + $5.00 - $27.50; "
+                "[computed: after_tax_operating_income + annual_numbers.depreciation_and_amortization - annual_numbers.capital_expenditures]\n",
+                encoding="utf-8",
+            )
+            worksheet_hook.verify(output)
+
     def test_report_recommendation_reads_existing_rating_and_rationale(self) -> None:
         report = """# Investment Recommendation
 **Recommendation:** Buy

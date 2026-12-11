@@ -108,6 +108,20 @@ whether the saved filings and timing documentation supported what the project re
 Checkpoints 3 and 4 were submitted to Brightspace, as confirmed by the team. The presentation
 date and session number remain pending because they are not recorded in this repository.
 
+## Current valuation implementation
+
+The original course worksheet remains available as a historical benchmark. New
+nonfinancial runs use a separate, deterministic valuation layer: forward P/E and
+P/S for profitable operating companies, and forward EV/revenue and EV/gross-profit
+where a loss-making operating company has dated gross-profit, cash, and debt inputs.
+Bear, base, and bull cases use the target's dated historical multiple distribution.
+Peer medians are shown as a cross-check and do not silently change the target case.
+Compustat inputs are screened by the publication date available at the release cutoff.
+The report stores the source, period range, growth anchor, multiples, scenario values,
+and any material cross-check difference. A complete FCFF bridge may be used as a
+separately disclosed cross-check. Financial institutions keep the residual-income
+method. The desk does not claim that these methods validate investment performance.
+
 ## Required public-work disclosure before submission
 
 All three team members have reviewed and agreed with this disclosure. It remains in the public

@@ -524,17 +524,31 @@ def _guidance_growth(evidence: dict[str, Any]) -> float | None:
     revenue is used, and it remains a dated forecast assumption.
     """
     import re
-    text = str(evidence.get("earnings_release_excerpt") or "")
+    # Releases are often extracted from HTML or PDF tables with lost line
+    # breaks. Work in short windows around an annual-guidance phrase instead
+    # of treating an entire release as one line. This avoids mistaking a
+    # quarterly product, segment, cloud, or constant-currency growth rate for
+    # consolidated annual revenue guidance.
+    text = re.sub(r"\s+", " ", str(evidence.get("earnings_release_excerpt") or ""))
     values: list[float] = []
-    for line in text.splitlines():
-        lower = line.lower()
-        if not ("revenue" in lower and ("full-year" in lower or "full year" in lower or "fiscal year" in lower)):
+    for annual in re.finditer(r"\b(?:full[- ]year|fiscal year)\b", text, flags=re.I):
+        # Guidance tables usually state the annual heading followed by the
+        # metric and percentage. A bounded window prevents an unrelated
+        # quarterly metric elsewhere in a flattened release from qualifying.
+        window = text[annual.start():annual.start() + 500]
+        lower = window.lower()
+        if "revenue" not in lower:
             continue
-        # Product, subscription, or segment guidance is not assumed to equal
-        # consolidated revenue. It remains report evidence, not this forecast.
-        if any(term in lower for term in ("product revenue", "subscription revenue", "segment revenue")):
+        # Product, subscription, segment, cloud, organic, comparable, and
+        # constant-currency guidance is not automatically consolidated GAAP
+        # revenue guidance. It remains report evidence, not this forecast.
+        if any(term in lower for term in (
+            "product revenue", "subscription revenue", "segment revenue",
+            "cloud revenue", "organic revenue", "comparable revenue",
+            "constant currency",
+        )):
             continue
-        for match in re.findall(r"(\d{1,2}(?:\.\d+)?)\s*%", line):
+        for match in re.findall(r"(\d{1,2}(?:\.\d+)?)\s*%", window):
             if 0 < float(match) <= 50:
                 values.append(float(match) / 100)
     return max(values) if values else None
@@ -563,10 +577,12 @@ def _forward_growth(evidence: dict[str, Any], *, profitable: bool) -> tuple[floa
 def _multiple_case(multiples: dict[str, Any] | None, peer: float | None, scenario: str) -> float | None:
     own_key = {"bear": "p25", "base": "median", "bull": "p75"}[scenario]
     own = _quantile(multiples, own_key)
-    if scenario == "base" and own is not None and peer is not None:
-        # Target history has priority. A peer median adds an independent
-        # current-industry check without replacing issuer economics.
-        return .65 * own + .35 * peer
+    if own is not None:
+        # Target history has priority. A peer median is a separately visible
+        # cross-check, not an unreviewed blend of different business models.
+        # The prior blend could make a base target lower than a bear target
+        # when peers structurally traded at lower multiples.
+        return own
     return own or peer
 
 
