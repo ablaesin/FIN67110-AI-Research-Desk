@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import worksheet_hook  # noqa: E402
 
 
-NUMBER = re.compile(r"(?<![A-Za-z0-9])(?:-?\d+(?:\.\d+)?%|(?:\$-?|-?\$|-)?\d[\d,]*(?:\.\d+)?)(?![A-Za-z0-9])")
+NUMBER = re.compile(r"(?<![A-Za-z0-9])(?:-?\d+(?:\.\d+)?%|(?:\$-?|-?\$|-)?\d[\d,]*(?:\.\d+)?)(?:(?=[BbMmKk](?![A-Za-z0-9]))|(?![A-Za-z0-9]|\.\d))")
 VALUATION_MATERIALITY = 0.20
 
 

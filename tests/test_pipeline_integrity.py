@@ -165,6 +165,9 @@ class PipelineIntegrityTests(unittest.TestCase):
             supported = report_hook.support_values(run)
         self.assertIn(1882.0, supported)
 
+    def test_report_number_parser_keeps_a_signed_decimal_before_a_unit_suffix(self) -> None:
+        self.assertEqual(report_hook.NUMBER.findall("Net debt was $-16.718B."), ["$-16.718"])
+
 
 if __name__ == "__main__":
     unittest.main()

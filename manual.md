@@ -127,6 +127,17 @@ including a market premium to the issuer's own historical multiple, requires rev
 and reduces conviction but does not silently replace a supported directional rating.
 The desk does not claim that these methods validate investment performance.
 
+## Final stabilization notes
+
+For a ticker-only run, the desk first validates the SEC issuer identity. It uses
+the current SEC ticker record when that issuer has a usable annual filing history.
+If it does not, the desk checks the SEC full-text index for one exact historical
+ticker match and validates that candidate's annual filing history. It refuses an
+ambiguous match. The desk also resumes temporary provider failures from validated
+saved evidence. A resumed run is distinct from a fresh run, and a replay only
+rebuilds output from already saved evidence; neither is presented as a new live
+research result.
+
 ## Required public-work disclosure before submission
 
 All three team members have reviewed and agreed with this disclosure. It remains in the public

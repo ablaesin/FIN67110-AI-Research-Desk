@@ -365,11 +365,14 @@ def earnings_release(session: requests.Session, cik: str, filings: list[dict[str
             if exhibit:
                 url = f"{filing_directory(cik, filing)}/{exhibit}"
                 exhibit_text = plain_text(get_text(session, url))
-                if not is_exhibit_99_1_document(exhibit_text):
-                    raise SystemExit("The selected earnings-release document is not identified as Exhibit 99.1.")
-                return filing, exhibit_text, url
-            raise SystemExit("The latest Item 2.02 8-K has no verified Exhibit 99.1 link.")
-    raise SystemExit("No Item 2.02 earnings-release 8-K was found in the recent SEC filings.")
+                if is_exhibit_99_1_document(exhibit_text):
+                    return filing, exhibit_text, url
+            # Some issuers file a later Item 2.02 8-K without an earnings
+            # exhibit, or label a different attachment 99.1.  Do not accept a
+            # parent 8-K or a mislabeled document. Continue to the next dated
+            # Item 2.02 filing so a valid earlier Exhibit 99.1 can be used.
+            continue
+    raise SystemExit("No Item 2.02 earnings-release 8-K with a verified Exhibit 99.1 was found in the SEC filing history.")
 
 
 def earnings_release_time(filing: dict[str, str], release_text: str) -> tuple[datetime, str, bool]:

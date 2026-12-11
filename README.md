@@ -50,6 +50,12 @@ Strategy Manager. It writes its evidence and a five-part Markdown report in `run
    or liquidity data. The browser UI keeps manual Exhibit 99.1 and EDGAR Accepted-time
    overrides for presentation use.
 
+   Ticker identity is validated against both the SEC current ticker file and,
+   when that record has no usable annual history, the SEC full-text filing index.
+   The desk accepts a historical issuer only when the index has one exact ticker
+   match with a usable annual filing record. It refuses ambiguous identity rather
+   than silently using a different company.
+
    This repository does not store an App Key, credentials, or vendor data. It starts
    and shows both visual themes without `assets/local-only/`; those local images are
    optional presentation assets.
@@ -87,6 +93,16 @@ market premium to the issuer's own dated historical multiple, requires an explic
 review. That review affects conviction and disclosure; it does not silently turn a
 supported Buy or Sell into Hold. A rating is not made when no complete, traceable
 valuation is available.
+
+## Recovery and final verification
+
+Each saved run keeps SEC evidence and completed agent outputs. A temporary Gemini
+or network failure creates `failure.json`; **Resume Research** validates the saved
+Exhibit 99.1, price, ticker, and reusable role inputs before rerunning only missing
+work. The worksheet hook and final-report hook still run after a resume. A report
+claim must be a saved SEC fact, a saved formula-labelled calculation, or a number
+found in a saved filing. The desk does not convert a failure into a successful
+report or relax a hook.
 
 ## Checkpoint 1 audit
 
