@@ -220,7 +220,7 @@ def node_manager(state: TeamState) -> dict[str, Any]:
     result = call_node(
         "strategy_manager", "report",
         "Compile exactly these five sections: " + "; ".join(SECTION_NAMES) +
-        ". Preserve one distinct 'Insight:' line from each analyst role. Test each Insight against the supplied first earnings-release paragraph: omit it if it merely repeats that paragraph. In Investment Recommendation, begin with **Recommendation: Buy, Hold, Sell, or Insufficient Evidence** and then state an evidence-supported rationale. Use Insufficient Evidence when the record cannot support a directional rating. State a measurable valuation trigger only when the evidence supports one.",
+        ". Preserve one distinct 'Insight:' line from each analyst role. Test each Insight against the supplied first earnings-release paragraph: omit it if it merely repeats that paragraph. Do not express cash flow as a percentage of negative net income; state that this conversion is not meaningful. In Investment Recommendation, begin with **Recommendation: Buy, Hold, Sell, or Insufficient Evidence** and then state an evidence-supported rationale. Use Insufficient Evidence when the record cannot support a directional rating. State a measurable valuation trigger only when the evidence supports one.",
         ["research", "financial", "advisor"], "A five-part report.",
     )(state)
     missing = manager_requirements_missing(result["report"])

@@ -271,6 +271,15 @@ def final_report(run: Path) -> Path:
     verified = (run / "verified_report.md").read_text(encoding="utf-8")
     verified = re.sub(r"(?i)\btrailing\s+(?:P/?E|price[- ]earnings)\b", "price-to-annual-diluted-EPS", verified)
     verified = re.sub(r"(?i)\btrailing\s+diluted\s+EPS\b", "annual diluted EPS", verified)
+    # A percentage "conversion" of negative net income is not economically
+    # meaningful.  It also invites a model to state an unsourced percentage
+    # rather than the saved cash-flow facts.  Preserve the fact that the
+    # issuer has negative income, but remove the invalid ratio generically.
+    verified = re.sub(
+        r"(?im)(?:the\s+)?free[- ]conversion ratio input is\s+[-+]?\d+(?:\.\d+)?%\s+conversion of negative net income\s*\([^\n]*\)\.?",
+        "Free-cash-flow conversion relative to negative net income is not meaningful and is not used as a valuation ratio.",
+        verified,
+    )
     worksheet = (run / "worksheet.md").read_text(encoding="utf-8")
     source_report = (run / "report.md").read_text(encoding="utf-8")
     try:
