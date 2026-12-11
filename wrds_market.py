@@ -33,6 +33,7 @@ MONTHLY_TABLE = "crsp.stkmthsecuritydata"
 MONTHLY_INDEX_TABLE = "crsp.wrds_monthlyindexret_query"
 LOOKBACK_SESSIONS = 20
 LOOKBACK_MONTHS = 60
+RELATIVE_LOOKBACK_YEARS = 5
 
 
 class WRDSMarketError(RuntimeError):
@@ -91,6 +92,69 @@ def ols_beta(company: list[float], benchmark: list[float]) -> tuple[float, float
     total = sum((item - company_mean) ** 2 for item in company)
     residual = sum((actual - predicted) ** 2 for actual, predicted in zip(company, fitted))
     return beta, max(0.0, 1.0 - residual / total) if total else 0.0
+
+
+def _quantiles(values: list[float]) -> dict[str, float] | None:
+    """Return transparent nearest-rank quartiles without retaining raw rows."""
+    values = sorted(value for value in values if value > 0)
+    if not values:
+        return None
+    def pick(fraction: float) -> float:
+        return values[min(len(values) - 1, round((len(values) - 1) * fraction))]
+    return {"p25": pick(.25), "median": pick(.50), "p75": pick(.75), "observations": len(values)}
+
+
+def relative_multiples(db: Any, ticker: str, peers: list[str], cutoff: date) -> dict[str, Any]:
+    """Return derived annual P/E and P/S distributions from authorized Compustat.
+
+    These are cross-checks only.  Compustat annual fundamentals do not expose a
+    filing-time field in this table, so the output expressly cannot control a
+    release-time intrinsic valuation.  No raw licensed rows are saved.
+    """
+    symbols = sorted({ticker.upper(), *(item.upper() for item in peers if item and item.isalpha() and len(item) <= 8)})
+    if not symbols:
+        raise WRDSMarketError("No valid tickers were supplied for relative-valuation retrieval.")
+    query = """
+        SELECT tic, datadate, prcc_f, epspx, csho, sale
+        FROM comp.funda
+        WHERE tic = ANY(%(symbols)s) AND datadate <= %(cutoff)s
+          AND indfmt = 'INDL' AND datafmt = 'STD' AND popsrc = 'D' AND consol = 'C'
+        ORDER BY tic, datadate DESC
+    """
+    rows = db.raw_sql(query, params={"symbols": symbols, "cutoff": cutoff})
+    per_ticker: dict[str, Any] = {}
+    for symbol in symbols:
+        subset = rows[rows["tic"] == symbol].head(RELATIVE_LOOKBACK_YEARS)
+        earnings: list[float] = []
+        revenue: list[float] = []
+        dates: list[date] = []
+        for row in subset.itertuples(index=False):
+            try:
+                dates.append(as_date(row.datadate))
+                if row.prcc_f is not None and row.epspx is not None and float(row.epspx) > 0:
+                    multiple = float(row.prcc_f) / float(row.epspx)
+                    # A broad documented screen prevents a single tiny-EPS
+                    # observation from becoming a peer valuation anchor.
+                    if 3 <= multiple <= 80:
+                        earnings.append(multiple)
+                if row.prcc_f is not None and row.csho is not None and row.sale is not None and float(row.sale) > 0:
+                    multiple = float(row.prcc_f) * float(row.csho) / float(row.sale)
+                    if .05 <= multiple <= 100:
+                        revenue.append(multiple)
+            except (TypeError, ValueError):
+                continue
+        per_ticker[symbol] = {
+            "earnings_multiple": _quantiles(earnings),
+            "revenue_multiple": _quantiles(revenue),
+            "period_start": min(dates).isoformat() if dates else None,
+            "period_end": max(dates).isoformat() if dates else None,
+        }
+    return {
+        "source": "WRDS Compustat annual fundamentals and fiscal-year closing prices",
+        "method": "five most recent fiscal observations through the valuation cutoff; P/E = fiscal-year closing price / basic EPS; P/S = fiscal-year closing price × shares outstanding / revenue; P/E screened to 3x–80x",
+        "information_limit": "Compustat funda does not provide a filing-time availability field. This is a historical and peer relative-valuation cross-check, not a point-in-time controlling intrinsic valuation.",
+        "target": ticker.upper(), "peers": [item for item in symbols if item != ticker.upper()], "by_ticker": per_ticker,
+    }
 
 
 def connection() -> Any:
@@ -172,7 +236,7 @@ def compustat_price_beta(db: Any, ticker: str, cutoff: date) -> dict[str, Any]:
             "method": "OLS slope of 60 matched monthly price returns; no dividend adjustment on either series"}
 
 
-def fetch(ticker: str, release_timestamp: str, *, beta_only: bool = False) -> dict[str, Any]:
+def fetch(ticker: str, release_timestamp: str, *, beta_only: bool = False, relative_peers: list[str] | None = None) -> dict[str, Any]:
     """Fetch only the selected close, 20-session liquidity, and beta summary."""
     ticker = ticker.upper().strip()
     if not ticker.isalpha() or len(ticker) > 6:
@@ -262,6 +326,8 @@ def fetch(ticker: str, release_timestamp: str, *, beta_only: bool = False) -> di
             result["liquidity"] = {"average_daily_dollar_volume": sum(dollars) / len(dollars), "observations": len(dollars),
                                    "start": as_date(daily.iloc[-1]["datadate"]).isoformat(), "end": selected_day.isoformat(),
                                    "method": "Compustat daily close × daily share volume; mean of the final 20 sessions through the selected close"}
+        if relative_peers is not None:
+            result["relative_multiples"] = relative_multiples(db, ticker, relative_peers, close_cutoff)
         return result
     finally:
         db.close()
@@ -272,9 +338,11 @@ def main() -> None:
     parser.add_argument("ticker")
     parser.add_argument("--release-timestamp", required=True)
     parser.add_argument("--beta-only", action="store_true", help="Return only the point-in-time beta summary when current daily CRSP coverage is unavailable.")
+    parser.add_argument("--relative-peers", help="Comma-separated peer tickers for derived historical multiple cross-checks.")
     args = parser.parse_args()
     try:
-        print(json.dumps(fetch(args.ticker, args.release_timestamp, beta_only=args.beta_only), default=str))
+        peers = [item.strip().upper() for item in (args.relative_peers or "").split(",") if item.strip()]
+        print(json.dumps(fetch(args.ticker, args.release_timestamp, beta_only=args.beta_only, relative_peers=peers or None), default=str))
     except WRDSMarketError as error:
         print(json.dumps({"error": str(error)}))
         raise SystemExit(2) from None

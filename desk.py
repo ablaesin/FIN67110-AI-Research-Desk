@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -75,7 +75,8 @@ def wrds_python() -> Path | None:
     return next((item for item in choices if item.is_file() and os.access(item, os.X_OK)), None)
 
 
-def automatic_wrds_market_data(ticker: str, release_timestamp: datetime, *, beta_only: bool = False) -> dict[str, Any]:
+def automatic_wrds_market_data(ticker: str, release_timestamp: datetime, *, beta_only: bool = False,
+                               relative_peers: list[str] | None = None) -> dict[str, Any]:
     """Ask the isolated CRSP helper for derived data only, never raw rows."""
     executable = wrds_python()
     if executable is None:
@@ -83,6 +84,8 @@ def automatic_wrds_market_data(ticker: str, release_timestamp: datetime, *, beta
     command = [str(executable), str(WRDS_MARKET_SCRIPT), ticker.upper(), "--release-timestamp", release_timestamp.isoformat()]
     if beta_only:
         command.append("--beta-only")
+    if relative_peers:
+        command.extend(["--relative-peers", ",".join(relative_peers)])
     try:
         result = subprocess.run(command, cwd=ROOT, check=False, capture_output=True, text=True, timeout=90)
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -537,12 +540,28 @@ def release_diluted_eps(release_text: str) -> float | None:
     return max(map(float, matches)) if matches else None
 
 
+def annual_duration(fact: dict[str, Any]) -> bool:
+    """Reject Q4 and stub contexts that SEC companyfacts can label ``FY``.
+
+    Some companyfacts records use ``fp=FY`` for a fourth-quarter context.  A
+    valuation growth series must contain annual flows, not a mix of annual and
+    quarterly values.  This check is deliberately duration-based so it works
+    across issuers with non-calendar fiscal years.
+    """
+    try:
+        start = date.fromisoformat(str(fact.get("start") or ""))
+        end = date.fromisoformat(str(fact.get("end") or ""))
+    except (TypeError, ValueError):
+        return False
+    return 300 <= (end - start).days <= 400
+
+
 def annual_revenue_history(facts: dict[str, Any], as_of: str | None = None) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for tag in ANNUAL_TAGS["revenue"]:
         for fact in fact_units(facts, tag):
             if (fact.get("form") in {"10-K", "10-12B", "10-12B/A", "10"} and fact.get("fp") == "FY"
-                    and (not as_of or fact.get("filed", "") <= as_of)):
+                    and annual_duration(fact) and (not as_of or fact.get("filed", "") <= as_of)):
                 rows.append({**fact, "tag": tag})
     unique = {(row.get("end"), row.get("val")): row for row in rows}
     return sorted(unique.values(), key=lambda row: row.get("end", ""), reverse=True)[:2]
@@ -555,7 +574,7 @@ def annual_metric_history(facts: dict[str, Any], label: str, tags: tuple[str, ..
     for tag in tags:
         for fact in fact_units(facts, tag):
             if (fact.get("form") in {"10-K", "10-12B", "10-12B/A", "10"}
-                    and fact.get("fp") == "FY"
+                    and fact.get("fp") == "FY" and annual_duration(fact)
                     and (not as_of or fact.get("filed", "") <= as_of)):
                 rows.append({**fact, "tag": tag})
     # Amendments and duplicate contexts can repeat an annual observation. Keep
@@ -716,6 +735,20 @@ def apply_filing_valuation_normalizations(inputs: dict[str, Any], facts: dict[st
                     "tag": "filing narrative contingent-consideration liability", "source": "annual filing narrative: paid contingent consideration is acquisition-related, not operating working capital",
                 },
             }
+    # Noncontrolling interests are a real equity-bridge claim when reported.
+    # A zero is allowed only after both the selected-period standard XBRL tags
+    # and the annual-filing narrative are reviewed.  If the text mentions NCI,
+    # retain the blocker rather than guessing its amount.
+    nci_tags = BALANCE_SHEET_TAGS["noncontrolling_interests"]
+    reported_nci = pick_instant_fact(facts, nci_tags, as_of=as_of, period_end=period_end)
+    narrative_mentions_nci = bool(re.search(r"\b(?:noncontrolling|minority)\s+interests?\b", ten_k_text, re.I))
+    if reported_nci is None and not narrative_mentions_nci:
+        inputs["balance_sheet"]["noncontrolling_interests"] = {
+            "value": 0.0, "period_end": period_end, "form": "10-K",
+            "accession": inputs["annual_history"]["revenue"][0].get("accession"),
+            "tag": "bridge review",
+            "source": "selected annual XBRL facts and filing narrative: no separately reported noncontrolling-interest claim; zero is a disclosed bridge conclusion",
+        }
     # This is not a missing-tag default.  The collector names the review and
     # lets the valuation service use zero only after a scan finds no preferred
     # stock or redeemable noncontrolling-interest fact in the selected filing.
@@ -871,6 +904,10 @@ def main() -> None:
     if args.sec_acceptance_time:
         release_time_source = "user-supplied EDGAR Accepted timestamp; presentation override"
         release_time_fallback = True
+    if not peers:
+        peers, peer_rationale = peer_selection.select(ticker, submissions.get("sic"))
+    else:
+        peer_rationale = {"method": "user-supplied override", "target_sic": str(submissions.get("sic", "not available")), "candidates": peers}
     automatic_market: dict[str, Any] | None = None
     wrds_beta: dict[str, Any] | None = None
     if args.market_file:
@@ -892,7 +929,7 @@ def main() -> None:
     elif args.price is None:
         print("Step 5/7: retrieve point-in-time WRDS CRSP market data")
         try:
-            automatic_market = automatic_wrds_market_data(ticker, release_time)
+            automatic_market = automatic_wrds_market_data(ticker, release_time, relative_peers=peers)
         except MarketDataServiceError as error:
             raise SystemExit(f"Authorized market data unavailable: {error}") from error
         args.price = float(automatic_market["close"]["value"])
@@ -903,10 +940,6 @@ def main() -> None:
             wrds_beta = automatic_wrds_market_data(ticker, release_time, beta_only=True)
         except MarketDataServiceError as error:
             wrds_beta = {"error": str(error)}
-    if not peers:
-        peers, peer_rationale = peer_selection.select(ticker, submissions.get("sic"))
-    else:
-        peer_rationale = {"method": "user-supplied override", "target_sic": str(submissions.get("sic", "not available")), "candidates": peers}
     print("Step 6/7: calculate ratios in code")
     ratios = calculated_ratios(numbers)
     diluted_eps = float(numbers.get("diluted_eps", {}).get("value", 0))
@@ -974,6 +1007,8 @@ def main() -> None:
             "coverage": automatic_market["coverage"],
             "permno": automatic_market["permno"],
         }
+        if isinstance(automatic_market.get("relative_multiples"), dict):
+            evidence["relative_valuation"] = automatic_market["relative_multiples"]
     elif wrds_beta:
         evidence["market_beta"] = wrds_beta
     beta_summary = automatic_market.get("beta") if automatic_market else (wrds_beta.get("beta") if wrds_beta else None)

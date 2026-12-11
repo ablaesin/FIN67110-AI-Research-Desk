@@ -74,6 +74,13 @@ def _history(inputs: dict[str, Any], label: str) -> list[float]:
     return list(reversed(result))
 
 
+def _observed_cagr(values: list[float]) -> float | None:
+    """Return a multi-year CAGR only for a usable, positive annual series."""
+    if len(values) < 3 or min(values) <= 0:
+        return None
+    return (values[-1] / values[0]) ** (1 / (len(values) - 1)) - 1
+
+
 def _scenarios(inputs: dict[str, Any], financials: Any) -> tuple[Any, ...]:
     revenue = _history(inputs, "revenue")
     operating = _history(inputs, "operating_income")
@@ -113,6 +120,87 @@ def _market_core(evidence: dict[str, Any]) -> tuple[float, float, float, float, 
     return values
 
 
+def _relative_crosscheck(evidence: dict[str, Any]) -> dict[str, Any] | None:
+    """Turn derived WRDS multiple distributions into visible, non-controlling checks."""
+    saved = evidence.get("relative_valuation", {})
+    if not isinstance(saved, dict) or not isinstance(saved.get("by_ticker"), dict):
+        return None
+    target = str(saved.get("target") or evidence.get("ticker") or "").upper()
+    target_history = saved["by_ticker"].get(target, {})
+    price = evidence.get("price", {}).get("value")
+    shares = evidence.get("financial_inputs", {}).get("current_common_shares_outstanding", {}).get("value")
+    eps, revenue = _number(evidence, "diluted_eps"), _number(evidence, "revenue")
+    try:
+        price, shares = float(price), float(shares)
+    except (TypeError, ValueError):
+        return None
+    output: dict[str, Any] = {"source": saved.get("source"), "method": saved.get("method"),
+                              "information_limit": saved.get("information_limit"), "target_history": target_history}
+    for name, input_value, per_share in (("earnings", eps, eps), ("revenue", revenue, revenue / shares if revenue is not None else None)):
+        values = []
+        for peer in saved.get("peers", []):
+            stats = saved["by_ticker"].get(peer, {}).get(f"{name}_multiple")
+            if isinstance(stats, dict) and isinstance(stats.get("median"), (int, float)):
+                values.append(float(stats["median"]))
+        peer_median = sorted(values)[len(values) // 2] if values else None
+        history = target_history.get(f"{name}_multiple") if isinstance(target_history, dict) else None
+        if name == "earnings":
+            current_multiple = price / input_value if input_value and input_value > 0 else None
+        else:
+            current_multiple = price / per_share if per_share and per_share > 0 else None
+        entry: dict[str, Any] = {"current_multiple": current_multiple, "target_historical": history, "peer_median": peer_median}
+        if per_share and per_share > 0:
+            entry["target_historical_implied_per_share"] = {
+                key: float(history[key]) * per_share for key in ("p25", "median", "p75") if isinstance(history, dict) and isinstance(history.get(key), (int, float))
+            }
+            if peer_median is not None:
+                entry["peer_median_implied_per_share"] = peer_median * per_share
+        output[name] = entry
+    return output
+
+
+def _attach_consistency_review(result: dict[str, Any]) -> dict[str, Any]:
+    """Flag material gaps between an intrinsic base case and market cross-checks.
+
+    Relative multiples are not silently blended into intrinsic value.  They
+    are an independent check.  A gap of at least 30% requires an explicit
+    review in the report and recommendation, rather than a mechanical rating.
+    """
+    try:
+        base = float(result["scenarios"]["base"]["equity_value_per_share"])
+    except (KeyError, TypeError, ValueError):
+        return result
+    crosscheck = result.get("relative_valuation_crosscheck", {})
+    comparisons: list[dict[str, Any]] = []
+    if isinstance(crosscheck, dict):
+        for metric in ("earnings", "revenue"):
+            data = crosscheck.get(metric, {})
+            if not isinstance(data, dict):
+                continue
+            implied = data.get("target_historical_implied_per_share", {})
+            for source, value in (("target historical median", implied.get("median") if isinstance(implied, dict) else None),
+                                  ("peer median", data.get("peer_median_implied_per_share"))):
+                if not isinstance(value, (int, float)) or value <= 0:
+                    continue
+                gap = base / float(value) - 1
+                comparisons.append({"metric": metric, "reference": source, "reference_value_per_share": float(value),
+                                    "base_value_per_share": base, "difference_from_base": gap,
+                                    "investigation_required": abs(gap) >= .30})
+    triggers = [item for item in comparisons if item["investigation_required"]]
+    result["valuation_consistency_review"] = {
+        "threshold": .30,
+        "comparisons": comparisons,
+        "material_discrepancy": bool(triggers),
+        "required_review": (
+            "Base intrinsic value differs by at least 30% from one or more historical or peer multiple references. "
+            "The methods are not blended. The report must explain differences in growth duration, margins, reinvestment, discount rates, and accounting-capital limits before relying on either result."
+            if triggers else
+            "No available historical or peer multiple reference differs from the base intrinsic value by 30% or more."
+        ),
+    }
+    return result
+
+
 def _alternative_result(evidence: dict[str, Any], method: str, cases: dict[str, float], assumptions: dict[str, Any],
                         *, cost_of_equity: float, limitations: list[str] | None = None) -> dict[str, Any]:
     core = _market_core(evidence)
@@ -120,7 +208,7 @@ def _alternative_result(evidence: dict[str, Any], method: str, cases: dict[str, 
     price = core[0]
     if any(value <= 0 for value in cases.values()):
         raise valuation.ValuationInputError("the alternative valuation produced a non-positive equity value per share")
-    return {
+    result = {
         "method": method,
         "status": "complete",
         "information_cutoff": str(evidence.get("release_date") or evidence.get("price", {}).get("date")),
@@ -135,61 +223,91 @@ def _alternative_result(evidence: dict[str, Any], method: str, cases: dict[str, 
         "reverse_dcf_five_year_fcff_growth": None,
         "limitations": limitations or [],
     }
+    relative = _relative_crosscheck(evidence)
+    if relative:
+        result["relative_valuation_crosscheck"] = relative
+    return _attach_consistency_review(result)
 
 
 def _earnings_book_value(evidence: dict[str, Any]) -> dict[str, Any] | None:
-    """Residual-income equity valuation for profitable companies without a full FCFF bridge.
+    """Multi-stage residual-income valuation when FCFF bridge evidence is incomplete.
 
-    It is useful for cyclicals and financial firms because it values normalized
-    owner earnings relative to reported common equity.  It does not label an
-    incomplete debt bridge as FCFF.
+    This is an equity model, not a disguised FCFF model.  It projects reported
+    earnings through an evidence-derived finite horizon, rolls book equity
+    forward at a fading ROE, and discounts the implied distributable earnings.
+    That lets a high-ROE business retain a documented growth period without
+    treating today's earnings as an immediate no-growth perpetuity.
     """
     core = _market_core(evidence)
     net_income, equity = _number(evidence, "net_income"), _number(evidence, "equity")
-    cfo, capex = _number(evidence, "cash_from_operations"), _number(evidence, "capital_expenditures")
     if core is None or net_income is None or equity is None or net_income <= 0 or equity <= 0:
         return None
-    # When cash-flow facts exist, average accrual earnings and reported cash
-    # earnings after capex.  This smooths one-period cyclicality without using
-    # an unsourced sector multiple.  If cash facts do not exist, keep reported
-    # net income rather than fabricate a cash conversion.
-    cash_earnings = cfo - capex if cfo is not None and capex is not None else None
-    cfo_history, capex_history = _history(evidence.get("financial_inputs", {}), "cash_from_operations"), _history(evidence.get("financial_inputs", {}), "capital_expenditures")
-    historical_cash_earnings = [left - right for left, right in zip(cfo_history, capex_history) if left - right > 0]
-    normalized_cash_earnings = (sum(historical_cash_earnings) / len(historical_cash_earnings)
-                                if historical_cash_earnings else cash_earnings)
-    normalized = ((net_income + normalized_cash_earnings) / 2
-                  if normalized_cash_earnings is not None and normalized_cash_earnings > 0 else net_income)
+    inputs = evidence.get("financial_inputs", {})
+    revenue_history = _history(inputs, "revenue")
+    historical_revenue_cagr = _observed_cagr(revenue_history)
+    if historical_revenue_cagr is None:
+        return None
+    historical_income_cagr = _observed_cagr(_history(inputs, "net_income"))
+    # Revenue and earnings reflect different but complementary economics.  A
+    # profitable firm can compound earnings faster than sales through operating
+    # leverage, mix, and capital efficiency.  Use both reported series when
+    # the earnings CAGR is within a broad, reviewable plausibility band rather
+    # than mechanically discarding that evidence in favor of revenue alone.
+    usable_income_cagr = historical_income_cagr if historical_income_cagr is not None and -.20 <= historical_income_cagr <= .35 else None
+    observed_growth = (historical_revenue_cagr + usable_income_cagr) / 2 if usable_income_cagr is not None else historical_revenue_cagr
     _, beta, risk_free, erp, shares = core
     cost_equity = risk_free + beta * erp
-    if cost_equity <= .03:
+    current_roe = net_income / equity
+    if cost_equity <= .03 or current_roe <= 0:
         return None
-    # A residual-income terminal model.  The scenarios change normalized
-    # earnings and perpetuity growth symmetrically; terminal growth stays below
-    # the CAPM cost of equity in every case.
-    settings = {"bear": (.75, .01), "base": (1.00, .02), "bull": (1.15, .025)}
+    # Long-lived high-return businesses receive a longer explicit period. A
+    # cyclical or lower-return company remains at five years. This is a stated
+    # duration rule, not a ticker-specific override.
+    forecast_years = 10 if current_roe >= .20 and observed_growth >= .06 else (7 if observed_growth >= .06 else 5)
+    terminal_roe = max(cost_equity + .02, current_roe * .70)
+    settings = {"bear": (.60, .015), "base": (.85, .025), "bull": (1.00, .03)}
     cases: dict[str, float] = {}
-    for name, (earnings_factor, growth) in settings.items():
-        if growth >= cost_equity:
+    details: dict[str, dict[str, float]] = {}
+    for name, (growth_fraction, terminal_growth) in settings.items():
+        five_or_ten_year_growth = min(.20, max(0.0, observed_growth * growth_fraction))
+        if terminal_growth >= cost_equity:
             return None
-        residual_income = normalized * earnings_factor - cost_equity * equity
-        cases[name] = (equity + residual_income / (cost_equity - growth)) / shares
-    return _alternative_result(
+        book, earnings, present_value = equity, net_income, 0.0
+        for year in range(1, forecast_years + 1):
+            earnings *= 1 + five_or_ten_year_growth
+            forecast_roe = current_roe + (terminal_roe - current_roe) * year / forecast_years
+            required_book = earnings / forecast_roe
+            distributable = earnings - (required_book - book)
+            present_value += distributable / (1 + cost_equity) ** year
+            book = required_book
+        next_earnings = earnings * (1 + terminal_growth)
+        next_book = next_earnings / terminal_roe
+        terminal_distributable = next_earnings - (next_book - book)
+        terminal_value = terminal_distributable / (cost_equity - terminal_growth)
+        cases[name] = (present_value + terminal_value / (1 + cost_equity) ** forecast_years) / shares
+        details[name] = {"forecast_years": forecast_years, "earnings_growth": five_or_ten_year_growth,
+                         "terminal_growth": terminal_growth, "terminal_roe": terminal_roe,
+                         "present_value_of_terminal": terminal_value / (1 + cost_equity) ** forecast_years / shares}
+    output = _alternative_result(
         evidence,
-        "normalized earnings and residual-income valuation; used because a complete FCFF enterprise-to-equity bridge is unavailable",
+        "multi-stage residual-income equity valuation; used because a complete FCFF enterprise-to-equity bridge is unavailable",
         cases,
         {
             "reported_net_income": net_income,
-            "reported_cash_earnings_after_capex": cash_earnings,
-            "three_year_average_cash_earnings_after_capex": normalized_cash_earnings,
-            "normalized_earnings": normalized,
             "reported_common_equity": equity,
+            "reported_return_on_equity": current_roe,
+            "historical_revenue_cagr": historical_revenue_cagr,
+            "historical_net_income_cagr": historical_income_cagr,
+            "selected_growth_anchor": observed_growth,
             "cost_of_equity": cost_equity,
-            "scenario_rules": "normalized earnings average reported net income with the available three-year average cash from operations less capital expenditures; bear/base/bull use 75%/100%/115% of normalized earnings and 1.0%/2.0%/2.5% terminal growth; residual income is normalized earnings less the equity charge",
+            "scenario_rules": "bear/base/bull use 60%/85%/100% of a reported growth anchor, capped at 20%, over a 5/7/10-year duration selected from reported growth and ROE. The anchor averages revenue and net-income CAGRs when the net-income CAGR is within -20% to 35%; otherwise it is revenue CAGR. Book equity rolls forward to a terminal ROE equal to 70% of current ROE, but never less than cost of equity plus 2%; terminal growth is 1.5%/2.5%/3.0%",
         },
         cost_of_equity=cost_equity,
-        limitations=["This is an equity residual-income cross-check, not FCFF. It cannot replace a complete operating working-capital and debt review."],
+        limitations=["This is an equity residual-income method, not FCFF. It uses reported book equity and earnings; acquisitions, buybacks, and unrecorded intangible value can make those accounting measures less representative of economic capital."],
     )
+    for name, detail in details.items():
+        output["scenarios"][name].update(detail)
+    return output
 
 
 def _revenue_profitability_value(evidence: dict[str, Any]) -> dict[str, Any] | None:
@@ -211,7 +329,23 @@ def _revenue_profitability_value(evidence: dict[str, Any]) -> dict[str, Any] | N
     # Half, three-quarters, and all of observed growth, bounded so five years
     # of high historical growth is not mechanically extrapolated forever.
     growths = [max(-.05, min(.20, observed_growth * .50)), max(-.03, min(.25, observed_growth * .75)), max(0.0, min(.30, observed_growth))]
-    terminal_margins = [.05, .12, .18]
+    # A loss maker's bull case needs a defensible destination margin.  When
+    # saved SEC peer evidence supplies comparable profitable operating margins,
+    # use its median as an *upper scenario reference*, bounded below the point
+    # where a generic software or platform model would become implausible.
+    # The base case remains below that reference and never treats a non-GAAP
+    # management metric as a GAAP margin forecast.
+    peer_margins: list[float] = []
+    for peer in evidence.get("peers", {}).values():
+        try:
+            margin = float(peer.get("ratios", {}).get("operating_margin", {}).get("value"))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if 0 < margin < .60:
+            peer_margins.append(margin)
+    peer_median_margin = sorted(peer_margins)[len(peer_margins) // 2] if peer_margins else None
+    bull_margin = min(.35, max(.18, peer_median_margin)) if peer_median_margin is not None else .18
+    terminal_margins = [.05, .12, bull_margin]
     reinvestment = [.50, .40, .30]
     terminal_growths = [.02, .025, .03]
     price, beta, risk_free, erp, shares = core
@@ -226,21 +360,30 @@ def _revenue_profitability_value(evidence: dict[str, Any]) -> dict[str, Any] | N
         return None
     net_cash = float(cash["value"]) + (float(investments["value"]) if isinstance(investments, dict) and investments.get("value") is not None else 0.0) - float(long_debt["value"])
     current_margin = operating_income / revenue
+    # A high-growth loss maker is not assumed to become mature in five years.
+    # Years 6–10 fade the initially observed growth rate to terminal growth.
+    forecast_years = 10 if observed_growth >= .15 else 7
     cases: dict[str, float] = {}
+    details: dict[str, dict[str, float]] = {}
     for name, growth, margin, reinvest, terminal_growth in zip(("bear", "base", "bull"), growths, terminal_margins, reinvestment, terminal_growths):
         pv = 0.0
-        for year in range(1, 6):
-            forecast_revenue = revenue * (1 + growth) ** year
-            forecast_margin = current_margin + (margin - current_margin) * year / 5
+        forecast_revenue = revenue
+        for year in range(1, forecast_years + 1):
+            annual_growth = growth if year <= 5 else growth + (terminal_growth - growth) * (year - 5) / (forecast_years - 5)
+            forecast_revenue *= 1 + annual_growth
+            forecast_margin = current_margin + (margin - current_margin) * min(year, 5) / 5
             ebit = forecast_revenue * forecast_margin
             # Loss years receive no artificial tax benefit in this model.
             fcff = max(ebit, 0.0) * (1 - .21) * (1 - reinvest)
             pv += fcff / (1 + cost_equity) ** year
-        terminal_revenue = revenue * (1 + growth) ** 5
-        terminal_fcff = terminal_revenue * margin * (1 - .21) * (1 - reinvest)
+        terminal_fcff = forecast_revenue * margin * (1 - .21) * (1 - reinvest)
         terminal_value = terminal_fcff * (1 + terminal_growth) / (cost_equity - terminal_growth)
-        cases[name] = (pv + terminal_value / (1 + cost_equity) ** 5 + net_cash) / shares
-    return _alternative_result(
+        cases[name] = (pv + terminal_value / (1 + cost_equity) ** forecast_years + net_cash) / shares
+        details[name] = {"forecast_years": forecast_years, "initial_five_year_revenue_growth": growth,
+                         "terminal_growth": terminal_growth, "terminal_ebit_margin": margin,
+                         "terminal_reinvestment_rate": reinvest,
+                         "present_value_of_terminal": terminal_value / (1 + cost_equity) ** forecast_years / shares}
+    output = _alternative_result(
         evidence,
         "revenue-to-profitability enterprise valuation; used because current operating income is negative",
         cases,
@@ -250,11 +393,15 @@ def _revenue_profitability_value(evidence: dict[str, Any]) -> dict[str, Any] | N
             "observed_two_year_revenue_growth": observed_growth,
             "cost_of_equity": cost_equity,
             "net_cash_after_reported_long_term_debt": net_cash,
-            "scenario_rules": "five-year revenue growth uses 50%/75%/100% of observed two-year growth, bounded at 20%/25%/30%; terminal EBIT margins are 5%/12%/18%; terminal reinvestment is 50%/40%/30%; tax is 21% only on positive forecast EBIT",
+            "peer_operating_margin_reference": peer_median_margin,
+            "scenario_rules": "the initial five years use 50%/75%/100% of observed two-year growth, bounded at 20%/25%/30%; high-growth companies then fade that rate to terminal growth through year 10; terminal EBIT margins are 5%/12%/the saved SEC-peer median (or 18% when no usable peer margin exists), bounded at 35%; terminal reinvestment is 50%/40%/30%; tax is 21% only on positive forecast EBIT",
         },
         cost_of_equity=cost_equity,
-        limitations=["Forward profitability and terminal-margin assumptions are scenario assumptions, not management guidance. Current losses receive no assumed tax benefit."],
+        limitations=["Forward profitability and terminal-margin assumptions are scenario assumptions, not management guidance. A peer-margin reference is not proof that the issuer will attain that margin. Current losses receive no assumed tax benefit."],
     )
+    for name, detail in details.items():
+        output["scenarios"][name].update(detail)
+    return output
 
 
 def build(evidence: dict[str, Any]) -> dict[str, Any]:
@@ -338,7 +485,10 @@ def build(evidence: dict[str, Any]) -> dict[str, Any]:
             "market_price": float(price["value"]),
             "working_capital_normalization": prior_normalization,
         })
-        return result
+        relative = _relative_crosscheck(evidence)
+        if relative:
+            result["relative_valuation_crosscheck"] = relative
+        return _attach_consistency_review(result)
     except (KeyError, TypeError, ValueError, valuation.ValuationInputError) as error:
         alternate = _earnings_book_value(evidence) or _revenue_profitability_value(evidence)
         if alternate is not None:

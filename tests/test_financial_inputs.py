@@ -85,6 +85,13 @@ class FinancialInputTests(unittest.TestCase):
         self.assertEqual(inputs["annual_history"]["revenue"][0]["value"], 100)
         self.assertEqual(inputs["information_cutoff"]["release_acceptance_timestamp"], "2026-12-02T21:06:39Z")
 
+    def test_annual_history_rejects_a_q4_context_mislabeled_as_fy(self) -> None:
+        annual_row = annual(1_000, "2025-12-31", "2026-02-01", "Revenues")
+        q4_row = {**annual(250, "2025-12-31", "2026-02-01", "Revenues"), "start": "2025-10-01"}
+        facts = facts_for({"Revenues": [annual_row, q4_row]})
+        history = desk.annual_metric_history(facts, "revenue", ("Revenues",), as_of="2026-12-02")
+        self.assertEqual([row["value"] for row in history], [1_000])
+
 
 if __name__ == "__main__":
     unittest.main()

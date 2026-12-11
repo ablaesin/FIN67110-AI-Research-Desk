@@ -117,6 +117,26 @@ def _valuation_relationship(price: float, low: float, middle: float) -> tuple[st
     return "The two valuation cases do not both differ from the market price by the 20% materiality threshold in the same direction.", False
 
 
+def _relative_range_contains_market(company: dict, price: float) -> tuple[bool, str]:
+    """Identify a visible historical-multiple conflict without making it intrinsic value."""
+    crosscheck = company.get("relative_valuation_crosscheck", {})
+    if not isinstance(crosscheck, dict):
+        return False, ""
+    # Profitable issuers use the saved earnings cross-check; loss makers use
+    # revenue multiples.  The target's own historical range has priority over
+    # a broad peer set with different business economics.
+    for name in ("earnings", "revenue"):
+        item = crosscheck.get(name, {})
+        historical = item.get("target_historical_implied_per_share", {}) if isinstance(item, dict) else {}
+        if not isinstance(historical, dict):
+            continue
+        low, high = historical.get("p25"), historical.get("p75")
+        if isinstance(low, (int, float)) and isinstance(high, (int, float)) and low > 0 and high > 0:
+            if low * .80 <= price <= high * 1.10:
+                return True, f"The authorized historical {name} multiple cross-check places the market price within or near the target's own five-year range."
+    return False, ""
+
+
 def recommendation_review(run: Path, report: str, evidence: dict, worksheet: str) -> str | None:
     """Run one bounded, post-worksheet decision review when both cases exist."""
     company = evidence.get("company_valuation") if isinstance(evidence.get("company_valuation"), dict) else {}
@@ -125,6 +145,9 @@ def recommendation_review(run: Path, report: str, evidence: dict, worksheet: str
         price = float(company.get("market_price"))
         bear, base, bull = (float(cases[name]["equity_value_per_share"]) for name in ("bear", "base", "bull"))
         method = str(company.get("method") or "company-specific valuation")
+        relative_conflict, relative_note = _relative_range_contains_market(company, price)
+        consistency = company.get("valuation_consistency_review", {})
+        material_crosscheck_gap = bool(isinstance(consistency, dict) and consistency.get("material_discrepancy"))
         # A completed company valuation controls the rating.  The original
         # worksheet remains a course benchmark and is not an input here.
         if price >= bull * 1.20:
@@ -136,6 +159,14 @@ def recommendation_review(run: Path, report: str, evidence: dict, worksheet: str
         else:
             rating, conviction = "Hold", "Low"
             direction = "The market price falls within or near the company-valuation scenario range."
+        if relative_conflict and rating in {"Buy", "Sell"}:
+            rating, conviction = "Hold", "Low"
+            direction = ("The intrinsic scenario range points materially in one direction, but the independent historical-multiple cross-check conflicts with a directional call. "
+                         + relative_note)
+        elif material_crosscheck_gap and rating in {"Buy", "Sell"}:
+            rating, conviction = "Hold", "Low"
+            direction = ("The intrinsic scenario range points materially in one direction, but an independent historical or peer multiple reference differs from the base case by at least 30%. "
+                         "The methods are not blended; the gap requires a growth-duration, margin, reinvestment, discount-rate, and accounting-capital review before a directional call.")
         return (
             f"**Recommendation:** {rating}\n"
             f"**Rationale:** {direction} The completed company-specific valuation reports ${bear:.2f} bear, ${base:.2f} base, and ${bull:.2f} bull per share versus ${price:.2f}. "
@@ -144,6 +175,8 @@ def recommendation_review(run: Path, report: str, evidence: dict, worksheet: str
             f"**Valuation reconciliation:** This rating uses the completed {method}. "
             + (f"WACC is {float(company['wacc']) * 100:.2f}%; " if isinstance(company.get("wacc"), (int, float)) else "It is an equity valuation, so it uses CAPM cost of equity rather than an incomplete WACC bridge; ")
             + (f"reverse-DCF five-year FCFF growth is {float(company['reverse_dcf_five_year_fcff_growth']) * 100:.2f}%." if isinstance(company.get("reverse_dcf_five_year_fcff_growth"), (int, float)) else "the stated scenario assumptions are saved with the run.")
+            + (" " + relative_note if relative_note else "")
+            + (" The valuation consistency review found a 30% or greater intrinsic-versus-relative gap; the rating does not blend the methods." if material_crosscheck_gap else "")
         )
     values = _worksheet_values(evidence)
     if values is None:
@@ -297,6 +330,19 @@ def final_report(run: Path) -> Path:
             details += f"Reverse-DCF five-year FCFF growth implied by the observed price: {float(valuation['reverse_dcf_five_year_fcff_growth']) * 100:.2f}%."
         else:
             details += "The saved scenario assumptions and sensitivity output identify the model limits."
+        crosscheck = valuation.get("relative_valuation_crosscheck", {})
+        if isinstance(crosscheck, dict):
+            lines = []
+            for label in ("earnings", "revenue"):
+                item = crosscheck.get(label, {})
+                implied = item.get("target_historical_implied_per_share", {}) if isinstance(item, dict) else {}
+                if isinstance(implied, dict) and isinstance(implied.get("median"), (int, float)):
+                    lines.append(f"{label} historical median implies ${float(implied['median']):.2f} per share")
+            if lines:
+                details += " Relative-valuation cross-check: " + "; ".join(lines) + ". " + str(crosscheck.get("information_limit", ""))
+        consistency = valuation.get("valuation_consistency_review", {})
+        if isinstance(consistency, dict) and consistency.get("required_review"):
+            details += " Valuation consistency review: " + str(consistency["required_review"])
         company_valuation = "## Company-specific valuation\n" + details
     else:
         limits = valuation.get("limitations", []) if isinstance(valuation, dict) else []

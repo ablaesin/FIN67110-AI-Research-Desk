@@ -36,6 +36,8 @@ class CompanyValuationServiceTests(unittest.TestCase):
         result = company_valuation_service.build(evidence)
         self.assertEqual(result["status"], "complete")
         self.assertIn("residual-income", result["method"])
+        self.assertIn("forecast_years", result["scenarios"]["base"])
+        self.assertGreaterEqual(result["scenarios"]["base"]["forecast_years"], 5)
         self.assertLess(result["scenarios"]["bear"]["equity_value_per_share"], result["scenarios"]["base"]["equity_value_per_share"])
         self.assertLess(result["scenarios"]["base"]["equity_value_per_share"], result["scenarios"]["bull"]["equity_value_per_share"])
 
@@ -51,6 +53,19 @@ class CompanyValuationServiceTests(unittest.TestCase):
         self.assertIn("revenue-to-profitability", result["method"])
         self.assertIn("no assumed tax benefit", " ".join(result["limitations"]))
 
+    def test_relative_crosscheck_is_visible_but_not_used_as_intrinsic_value(self) -> None:
+        evidence = _base_evidence(net_income=120, operating_income=150, revenue=1000, equity=800, cfo=105, capex=15)
+        evidence["relative_valuation"] = {
+            "target": "TEST", "peers": ["PEER"], "source": "Synthetic authorized source", "method": "Synthetic method", "information_limit": "Synthetic limitation",
+            "by_ticker": {"TEST": {"earnings_multiple": {"p25": 10, "median": 12, "p75": 15}, "revenue_multiple": {"p25": 1, "median": 1.2, "p75": 1.5}},
+                          "PEER": {"earnings_multiple": {"p25": 9, "median": 11, "p75": 13}, "revenue_multiple": {"p25": .8, "median": 1, "p75": 1.2}}},
+        }
+        result = company_valuation_service.build(evidence)
+        self.assertIn("relative_valuation_crosscheck", result)
+        self.assertEqual(result["relative_valuation_crosscheck"]["earnings"]["target_historical_implied_per_share"]["median"], 12 * 12)
+        self.assertTrue(result["valuation_consistency_review"]["material_discrepancy"])
+        self.assertAlmostEqual(result["valuation_consistency_review"]["threshold"], .30)
+
 
 def _base_evidence(*, net_income, operating_income, revenue, equity, cfo, capex, cash=100, investments=None, long_debt=None):
     """Minimal dated evidence; intentionally omits full FCFF bridge inputs."""
@@ -62,7 +77,7 @@ def _base_evidence(*, net_income, operating_income, revenue, equity, cfo, capex,
     return {
         "release_date": "2026-02-15",
         "price": {"value": 20, "date": "2026-02-14"},
-        "annual_numbers": {"net_income": fact(net_income), "operating_income": fact(operating_income), "revenue": fact(revenue), "equity": fact(equity), "cash_from_operations": fact(cfo), "capital_expenditures": fact(capex)},
+        "annual_numbers": {"net_income": fact(net_income), "operating_income": fact(operating_income), "revenue": fact(revenue), "equity": fact(equity), "cash_from_operations": fact(cfo), "capital_expenditures": fact(capex), "diluted_eps": fact(12)},
         "financial_inputs": {"tax": {"tax_treatment": "profitable_calculated_effective_tax_rate", "effective_tax_rate": .21},
                              "current_common_shares_outstanding": fact(10), "balance_sheet": balance,
                              "annual_history": {"revenue": [fact(revenue), fact(revenue * .8), fact(revenue * .6)]}},
