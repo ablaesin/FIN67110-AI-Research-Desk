@@ -181,6 +181,13 @@ def verify_worksheet_valuation_reconciliation(text: str, evidence: dict) -> None
             value = cases.get(name, {}).get("equity_value_per_share") if isinstance(cases.get(name), dict) else None
             if value is None or f"${float(value):.2f}" not in text:
                 raise SystemExit(f"refused: final report does not state the company-specific {name} valuation")
+        decision = company.get("recommendation") if isinstance(company.get("recommendation"), dict) else {}
+        expected_rating = str(decision.get("rating") or "")
+        stated = re.search(r"(?im)^\s*\*\*Recommendation:\*\*\s*(Buy|Hold|Sell|Insufficient Evidence)\b", body)
+        if expected_rating and (not stated or stated.group(1).lower() != expected_rating.lower()):
+            raise SystemExit("refused: final report recommendation does not match the saved deterministic valuation decision")
+        if expected_rating and f"{float(decision.get('threshold', .15)) * 100:.0f}% implied upside or downside" not in body:
+            raise SystemExit("refused: final report does not state the deterministic valuation recommendation threshold")
         return
     calculations = evidence.get("worksheet_calculations", {})
     values = (evidence.get("price", {}).get("value"), calculations.get("low_case_per_share"), calculations.get("middle_case_per_share"))

@@ -249,7 +249,8 @@ def compustat_price_beta(db: Any, ticker: str, cutoff: date) -> dict[str, Any]:
             "method": "OLS slope of 60 matched monthly price returns; no dividend adjustment on either series"}
 
 
-def fetch(ticker: str, release_timestamp: str, *, beta_only: bool = False, relative_peers: list[str] | None = None) -> dict[str, Any]:
+def fetch(ticker: str, release_timestamp: str, *, beta_only: bool = False, relative_peers: list[str] | None = None,
+          include_relative_multiples: bool = False) -> dict[str, Any]:
     """Fetch only the selected close, 20-session liquidity, and beta summary."""
     ticker = ticker.upper().strip()
     if not ticker.isalpha() or len(ticker) > 6:
@@ -339,8 +340,12 @@ def fetch(ticker: str, release_timestamp: str, *, beta_only: bool = False, relat
             result["liquidity"] = {"average_daily_dollar_volume": sum(dollars) / len(dollars), "observations": len(dollars),
                                    "start": as_date(daily.iloc[-1]["datadate"]).isoformat(), "end": selected_day.isoformat(),
                                    "method": "Compustat daily close × daily share volume; mean of the final 20 sessions through the selected close"}
-        if relative_peers is not None:
-            result["relative_multiples"] = relative_multiples(db, ticker, relative_peers, close_cutoff)
+        if include_relative_multiples:
+            # A target's own dated multiple history is a useful fallback when
+            # the reviewed peer cache has no candidates.  Empty peers do not
+            # suppress a valuation or cause a residual-income model to be
+            # misapplied to an operating company.
+            result["relative_multiples"] = relative_multiples(db, ticker, relative_peers or [], close_cutoff)
         return result
     finally:
         db.close()
@@ -352,10 +357,12 @@ def main() -> None:
     parser.add_argument("--release-timestamp", required=True)
     parser.add_argument("--beta-only", action="store_true", help="Return only the point-in-time beta summary when current daily CRSP coverage is unavailable.")
     parser.add_argument("--relative-peers", help="Comma-separated peer tickers for derived historical multiple cross-checks.")
+    parser.add_argument("--include-relative-multiples", action="store_true", help="Derive target historical multiples even if no peers are supplied.")
     args = parser.parse_args()
     try:
         peers = [item.strip().upper() for item in (args.relative_peers or "").split(",") if item.strip()]
-        print(json.dumps(fetch(args.ticker, args.release_timestamp, beta_only=args.beta_only, relative_peers=peers or None), default=str))
+        print(json.dumps(fetch(args.ticker, args.release_timestamp, beta_only=args.beta_only, relative_peers=peers,
+                               include_relative_multiples=args.include_relative_multiples), default=str))
     except WRDSMarketError as error:
         print(json.dumps({"error": str(error)}))
         raise SystemExit(2) from None

@@ -145,37 +145,22 @@ def recommendation_review(run: Path, report: str, evidence: dict, worksheet: str
         price = float(company.get("market_price"))
         bear, base, bull = (float(cases[name]["equity_value_per_share"]) for name in ("bear", "base", "bull"))
         method = str(company.get("method") or "company-specific valuation")
-        relative_conflict, relative_note = _relative_range_contains_market(company, price)
+        decision = company.get("recommendation") if isinstance(company.get("recommendation"), dict) else {}
+        rating = str(decision.get("rating") or "Insufficient Evidence")
+        conviction = str(decision.get("conviction") or "Low")
+        direction = str(decision.get("rationale") or "A complete valuation exists but no deterministic recommendation record was saved.")
+        threshold = float(decision.get("threshold", .15))
         consistency = company.get("valuation_consistency_review", {})
         material_crosscheck_gap = bool(isinstance(consistency, dict) and consistency.get("material_discrepancy"))
-        # A completed company valuation controls the rating.  The original
-        # worksheet remains a course benchmark and is not an input here.
-        if price >= bull * 1.20:
-            rating, conviction = "Sell", "Moderate"
-            direction = "The market price exceeds even the bull scenario by at least 20%."
-        elif price <= bear * 0.80:
-            rating, conviction = "Buy", "Moderate"
-            direction = "The market price is at least 20% below even the bear scenario."
-        else:
-            rating, conviction = "Hold", "Low"
-            direction = "The market price falls within or near the company-valuation scenario range."
-        if relative_conflict and rating in {"Buy", "Sell"}:
-            rating, conviction = "Hold", "Low"
-            direction = ("The intrinsic scenario range points materially in one direction, but the independent historical-multiple cross-check conflicts with a directional call. "
-                         + relative_note)
-        elif material_crosscheck_gap and rating in {"Buy", "Sell"}:
-            rating, conviction = "Hold", "Low"
-            direction = ("The intrinsic scenario range points materially in one direction, but an independent historical or peer multiple reference differs from the base case by at least 30%. "
-                         "The methods are not blended; the gap requires a growth-duration, margin, reinvestment, discount-rate, and accounting-capital review before a directional call.")
         return (
             f"**Recommendation:** {rating}\n"
             f"**Rationale:** {direction} The completed company-specific valuation reports ${bear:.2f} bear, ${base:.2f} base, and ${bull:.2f} bull per share versus ${price:.2f}. "
             f"Conviction: {conviction}. Principal risks: discount-rate sensitivity, forecast-growth or profitability sensitivity, and the method-specific financial-input limits. "
             f"The view would change if the dated financial inputs or scenario evidence moves the range materially.\n"
             f"**Valuation reconciliation:** This rating uses the completed {method}. "
+            f"The deterministic Buy/Sell threshold is {threshold * 100:.0f}% implied upside or downside to the composite base case. "
             + (f"WACC is {float(company['wacc']) * 100:.2f}%; " if isinstance(company.get("wacc"), (int, float)) else "It is an equity valuation, so it uses CAPM cost of equity rather than an incomplete WACC bridge; ")
             + (f"reverse-DCF five-year FCFF growth is {float(company['reverse_dcf_five_year_fcff_growth']) * 100:.2f}%." if isinstance(company.get("reverse_dcf_five_year_fcff_growth"), (int, float)) else "the stated scenario assumptions are saved with the run.")
-            + (" " + relative_note if relative_note else "")
             + (" The valuation consistency review found a 30% or greater intrinsic-versus-relative gap; the rating does not blend the methods." if material_crosscheck_gap else "")
         )
     values = _worksheet_values(evidence)

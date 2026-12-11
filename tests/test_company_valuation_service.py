@@ -109,6 +109,18 @@ class CompanyValuationServiceTests(unittest.TestCase):
         )}
         self.assertAlmostEqual(company_valuation_service._guidance_growth(evidence), .08)
 
+    def test_completed_valuation_uses_symmetric_fifteen_percent_decision_threshold(self) -> None:
+        result = {"status": "complete", "market_price": 100,
+                  "scenarios": {"bear": {"equity_value_per_share": 110}, "base": {"equity_value_per_share": 116}, "bull": {"equity_value_per_share": 125}}}
+        company_valuation_service._attach_recommendation(result)
+        self.assertEqual(result["recommendation"]["rating"], "Buy")
+        result["scenarios"] = {"bear": {"equity_value_per_share": 70}, "base": {"equity_value_per_share": 84}, "bull": {"equity_value_per_share": 95}}
+        company_valuation_service._attach_recommendation(result)
+        self.assertEqual(result["recommendation"]["rating"], "Sell")
+        result["scenarios"] = {"bear": {"equity_value_per_share": 85}, "base": {"equity_value_per_share": 105}, "bull": {"equity_value_per_share": 120}}
+        company_valuation_service._attach_recommendation(result)
+        self.assertEqual(result["recommendation"]["rating"], "Hold")
+
 
 def _base_evidence(*, net_income, operating_income, revenue, equity, cfo, capex, cash=100, investments=None, long_debt=None):
     """Minimal dated evidence; intentionally omits full FCFF bridge inputs."""

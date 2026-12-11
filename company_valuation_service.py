@@ -201,6 +201,55 @@ def _attach_consistency_review(result: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+RECOMMENDATION_THRESHOLD = .15
+
+
+def _attach_recommendation(result: dict[str, Any]) -> dict[str, Any]:
+    """Make a deterministic rating from the completed composite valuation.
+
+    A disagreement among methods is evidence about conviction, not a silent
+    reason to replace a directional conclusion with Hold.  A rating is absent
+    only when there is no complete, traceable composite valuation.
+    """
+    if result.get("status") != "complete":
+        return result
+    try:
+        price = float(result["market_price"])
+        bear, base, bull = (float(result["scenarios"][name]["equity_value_per_share"])
+                            for name in ("bear", "base", "bull"))
+    except (KeyError, TypeError, ValueError):
+        return result
+    if price <= 0 or not (bear <= base <= bull):
+        result.setdefault("limitations", []).append("Recommendation not calculated: valuation scenarios are incomplete or economically unordered.")
+        return result
+    implied = base / price - 1
+    if implied >= RECOMMENDATION_THRESHOLD:
+        rating = "Buy"
+        direction = "The composite base value is at least 15% above the saved market price."
+    elif implied <= -RECOMMENDATION_THRESHOLD:
+        rating = "Sell"
+        direction = "The composite base value is at least 15% below the saved market price."
+    else:
+        rating = "Hold"
+        direction = "The composite base value is within 15% of the saved market price."
+    all_up = bear / price - 1 >= RECOMMENDATION_THRESHOLD
+    all_down = bull / price - 1 <= -RECOMMENDATION_THRESHOLD
+    review = result.get("valuation_consistency_review", {})
+    disagreement = bool(isinstance(review, dict) and review.get("material_discrepancy"))
+    conviction = "High" if (all_up or all_down) and not disagreement else "Moderate" if rating != "Hold" else "Low"
+    caveat = (" A 30% or greater relative-valuation difference reduces conviction; it does not change the rating."
+              if disagreement else "")
+    result["recommendation"] = {
+        "rating": rating,
+        "conviction": conviction,
+        "threshold": RECOMMENDATION_THRESHOLD,
+        "implied_upside_downside": implied,
+        "rationale": f"{direction} Composite bear/base/bull values are ${bear:.2f}, ${base:.2f}, and ${bull:.2f} per share versus ${price:.2f}." + caveat,
+        "override": None,
+    }
+    return result
+
+
 def _alternative_result(evidence: dict[str, Any], method: str, cases: dict[str, float], assumptions: dict[str, Any],
                         *, cost_of_equity: float, limitations: list[str] | None = None) -> dict[str, Any]:
     core = _market_core(evidence)
@@ -703,11 +752,11 @@ def build(evidence: dict[str, Any]) -> dict[str, Any]:
     if _financial_institution(evidence):
         legacy = _legacy_build(evidence)
         legacy.setdefault("limitations", []).append("Financial-institution classification: residual income remains appropriate because regulatory capital and book value are core valuation inputs.")
-        return legacy
+        return _attach_recommendation(_attach_consistency_review(legacy))
     comparable = _comparable_operating_company(evidence)
     legacy = _legacy_build(evidence)
     if comparable is None:
-        return legacy
+        return _attach_recommendation(_attach_consistency_review(legacy))
     # Use FCFF only when the older engine completed a full, sourced bridge.
     # Do not use its residual-income fallback for an operating company.
     if legacy.get("status") == "complete" and str(legacy.get("method", "")).startswith("deterministic FCFF"):
@@ -722,4 +771,4 @@ def build(evidence: dict[str, Any]) -> dict[str, Any]:
         comparable["sensitivity"] = legacy.get("sensitivity")
         comparable["reverse_dcf_five_year_fcff_growth"] = legacy.get("reverse_dcf_five_year_fcff_growth")
         comparable.setdefault("limitations", []).extend(legacy.get("limitations", []))
-    return _attach_consistency_review(comparable)
+    return _attach_recommendation(_attach_consistency_review(comparable))

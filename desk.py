@@ -84,6 +84,10 @@ def automatic_wrds_market_data(ticker: str, release_timestamp: datetime, *, beta
     command = [str(executable), str(WRDS_MARKET_SCRIPT), ticker.upper(), "--release-timestamp", release_timestamp.isoformat()]
     if beta_only:
         command.append("--beta-only")
+    # Always request the target's own point-in-time historical multiples.
+    # Reviewed peers add a cross-check when available, but their absence must
+    # not erase operating-company valuation coverage.
+    command.append("--include-relative-multiples")
     if relative_peers:
         command.extend(["--relative-peers", ",".join(relative_peers)])
     try:
