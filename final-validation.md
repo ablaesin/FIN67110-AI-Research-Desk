@@ -4,6 +4,11 @@ This record separates live work from output-only checks. A replay does not colle
 new SEC, WRDS, or model evidence. A resume reuses only validated saved evidence and
 completed roles after a temporary failure.
 
+AMC addendum: fresh run `amc-20261211T182158Z` passed both hooks. Its loss-maker
+revenue-to-profitability valuation produced a non-positive equity value after the
+reported net-debt bridge. The desk now records this as a valuation limitation and
+completes the report. It does not fabricate a valuation or recommendation.
+
 | Run | Type | Result | Notes |
 |---|---|---|---|
 | `cat-20261211T165840Z` | Fresh ticker-only | Both hooks passed | CAT valuation is $294.66 / $312.96 / $366.59 versus $713.38. The report records the large market-premium review. |
