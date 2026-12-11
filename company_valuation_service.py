@@ -186,13 +186,34 @@ def _attach_consistency_review(result: dict[str, Any]) -> dict[str, Any]:
                 comparisons.append({"metric": metric, "reference": source, "reference_value_per_share": float(value),
                                     "base_value_per_share": base, "difference_from_base": gap,
                                     "investigation_required": abs(gap) >= .30})
+    # A target's own observed market multiple is also a useful independent
+    # check.  It is not a valuation input here: treating today's price as a
+    # target would make the model circular.  It does, however, identify when
+    # the market is pricing a materially different duration, margin, or risk
+    # view than the dated historical-multiple valuation.  This is especially
+    # important for CAT-style cases where the calculated target is orderly but
+    # the current market multiple is far above the issuer's own history.
+    try:
+        market_price = float(result.get("market_price"))
+    except (TypeError, ValueError):
+        market_price = None
+    if market_price and market_price > 0:
+        for metric in ("earnings", "revenue"):
+            data = crosscheck.get(metric, {}) if isinstance(crosscheck, dict) else {}
+            implied = data.get("target_historical_implied_per_share", {}) if isinstance(data, dict) else {}
+            reference = implied.get("median") if isinstance(implied, dict) else None
+            if isinstance(reference, (int, float)) and reference > 0:
+                gap = market_price / float(reference) - 1
+                comparisons.append({"metric": metric, "reference": "market price versus target historical median",
+                                    "reference_value_per_share": float(reference), "market_price": market_price,
+                                    "difference_from_reference": gap, "investigation_required": abs(gap) >= .30})
     triggers = [item for item in comparisons if item["investigation_required"]]
     result["valuation_consistency_review"] = {
         "threshold": .30,
         "comparisons": comparisons,
         "material_discrepancy": bool(triggers),
         "required_review": (
-            "Base intrinsic value differs by at least 30% from one or more historical or peer multiple references. "
+            "The intrinsic valuation or observed market price differs by at least 30% from one or more historical or peer multiple references. "
             "The methods are not blended. The report must explain differences in growth duration, margins, reinvestment, discount rates, and accounting-capital limits before relying on either result."
             if triggers else
             "No available historical or peer multiple reference differs from the base intrinsic value by 30% or more."
@@ -722,12 +743,26 @@ def _comparable_operating_company(evidence: dict[str, Any]) -> dict[str, Any] | 
                                    "forward_ev_gross_profit_value": ev_gp_value}
     method = ("forward earnings and forward revenue comparable-company valuation"
               if profitable else "forward EV/revenue and EV/gross-profit comparable-company valuation; current earnings are not positive")
+    method_weights: dict[str, float]
+    if profitable:
+        method_weights = {"forward_price_to_earnings": .70, "forward_price_to_sales": .30}
+    else:
+        available_ev_methods = sum(value is not None for value in (
+            method_values["base"].get("forward_ev_revenue_value"),
+            method_values["base"].get("forward_ev_gross_profit_value"),
+        ))
+        method_weights = ({"forward_ev_revenue": 1 / available_ev_methods,
+                           "forward_ev_gross_profit": 1 / available_ev_methods}
+                          if available_ev_methods == 2 else
+                          ({"forward_ev_revenue": 1.0} if method_values["base"].get("forward_ev_revenue_value") is not None
+                           else {"forward_ev_gross_profit": 1.0}))
     result = _alternative_result(
         evidence, method, cases,
         {**growth_detail, "target_historical_multiples": target_stats,
          "peer_median_forward_pe": peer_pe, "peer_median_forward_ps": peer_ps,
          "peer_median_forward_ev_revenue": peer_ev_revenue, "peer_median_forward_ev_gross_profit": peer_ev_gp,
          "net_debt_for_ev_bridge": net_debt,
+         "methodology_weights": method_weights,
          "scenario_rules": "Forecast revenue and earnings use reported multi-year growth, optionally tempered by explicit full-year total-revenue guidance. Bear/base/bull shift that anchor by -4/0/+4 points. Positive-earnings issuers weight forward P/E 70% and forward P/S 30%; loss makers use forward EV/revenue and EV/gross-profit where gross profit and a dated net-debt bridge are available, otherwise forward P/S."},
         cost_of_equity=risk_free + _beta * erp,
         limitations=["Comparable valuation uses historical issuer and peer market multiples. Compustat annual fundamentals do not identify filing-time availability, so the multiples are a dated cross-check and not a replacement for filing-based forecasts."],
@@ -766,6 +801,9 @@ def build(evidence: dict[str, Any]) -> dict[str, Any]:
             comparable["scenarios"][scenario]["fcff_crosscheck_value"] = dcf
             comparable["scenarios"][scenario]["equity_value_per_share"] = .65 * comp + .35 * dcf
         comparable["method"] += "; blended 65% comparable valuation and 35% fully sourced multi-stage FCFF"
+        comparable.setdefault("assumptions", {})["methodology_weights"] = {
+            "comparable_valuation": .65, "multi_stage_fcff": .35,
+        }
         comparable["fcff"] = legacy.get("fcff")
         comparable["wacc"] = legacy.get("wacc")
         comparable["sensitivity"] = legacy.get("sensitivity")

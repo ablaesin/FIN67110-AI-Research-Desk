@@ -78,6 +78,16 @@ to that business model. Final reports show the scenario values, method, key date
 growth and multiple inputs, and any consistency-review trigger. These estimates are
 not price targets or investment advice.
 
+The completed company-specific valuation controls the displayed rating. The desk
+uses a deterministic 15% composite-base threshold: Buy at or above 15% implied
+upside, Sell at or below 15% implied downside, and Hold between those values.
+It records the scenario range, implied gap, conviction, and method weights. A
+30% difference from an historical or peer-multiple cross-check, including a large
+market premium to the issuer's own dated historical multiple, requires an explicit
+review. That review affects conviction and disclosure; it does not silently turn a
+supported Buy or Sell into Hold. A rating is not made when no complete, traceable
+valuation is available.
+
 ## Checkpoint 1 audit
 
 Before submission, copy the course report-audit table into a Markdown file. Mark the

@@ -41,6 +41,7 @@ class WRDSMarketTests(unittest.TestCase):
         self.assertEqual(result, payload)
         command = run.call_args.args[0]
         self.assertIn("--release-timestamp", command)
+        self.assertIn("--include-relative-multiples", command)
         self.assertNotIn("password", " ".join(command).lower())
 
     def test_desk_surfaces_coverage_error(self) -> None:

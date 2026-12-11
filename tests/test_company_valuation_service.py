@@ -95,6 +95,15 @@ class CompanyValuationServiceTests(unittest.TestCase):
         base = result["scenarios"]["base"]
         expected = .70 * base["forward_earnings_value"] + .30 * base["forward_revenue_value"]
         self.assertAlmostEqual(base["equity_value_per_share"], expected)
+        self.assertEqual(result["assumptions"]["methodology_weights"], {"forward_price_to_earnings": .70, "forward_price_to_sales": .30})
+
+    def test_market_premium_to_target_history_requires_substantive_review(self) -> None:
+        result = {"market_price": 200, "scenarios": {"base": {"equity_value_per_share": 100}},
+                  "relative_valuation_crosscheck": {"earnings": {"target_historical_implied_per_share": {"median": 100}}}}
+        company_valuation_service._attach_consistency_review(result)
+        review = result["valuation_consistency_review"]
+        self.assertTrue(review["material_discrepancy"])
+        self.assertTrue(any(item["reference"] == "market price versus target historical median" for item in review["comparisons"]))
 
     def test_segment_or_product_growth_is_not_consolidated_annual_guidance(self) -> None:
         evidence = {"earnings_release_excerpt": (

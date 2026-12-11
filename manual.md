@@ -118,9 +118,14 @@ Bear, base, and bull cases use the target's dated historical multiple distributi
 Peer medians are shown as a cross-check and do not silently change the target case.
 Compustat inputs are screened by the publication date available at the release cutoff.
 The report stores the source, period range, growth anchor, multiples, scenario values,
-and any material cross-check difference. A complete FCFF bridge may be used as a
-separately disclosed cross-check. Financial institutions keep the residual-income
-method. The desk does not claim that these methods validate investment performance.
+method weights, and any material cross-check difference. A complete FCFF bridge may
+be used as a separately disclosed cross-check. Financial institutions keep the
+residual-income method. The deterministic rating uses the composite base value: Buy
+at or above 15% implied upside, Sell at or below 15% implied downside, and Hold
+between those values. A 30% difference from a historical or peer cross-check,
+including a market premium to the issuer's own historical multiple, requires review
+and reduces conviction but does not silently replace a supported directional rating.
+The desk does not claim that these methods validate investment performance.
 
 ## Required public-work disclosure before submission
 

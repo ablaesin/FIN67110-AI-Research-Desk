@@ -192,6 +192,26 @@ def recent_filings(submissions: dict[str, Any]) -> list[dict[str, str]]:
     return [dict(zip(recent.keys(), values)) for values in zip(*recent.values())]
 
 
+def archived_filings(session: requests.Session, submissions: dict[str, Any]) -> list[dict[str, str]]:
+    """Read SEC's listed historical submission shards only when needed.
+
+    The SEC's `recent` list can age a large issuer's last 10-K out of the
+    current page.  These are the SEC-provided continuation files, not a broad
+    archive crawl, and preserve the same filing-date cutoff downstream.
+    """
+    output: list[dict[str, str]] = []
+    for item in submissions.get("filings", {}).get("files", []):
+        name = item.get("name") if isinstance(item, dict) else None
+        if not isinstance(name, str) or not re.fullmatch(r"CIK\d{10}-.+\.json", name):
+            continue
+        try:
+            shard = get_json(session, f"{SEC_DATA}/submissions/{name}")
+            output.extend(recent_filings({"filings": {"recent": shard}}))
+        except (requests.RequestException, KeyError, TypeError, ValueError):
+            continue
+    return output
+
+
 def accession_url(cik: str, filing: dict[str, str]) -> str:
     accession = filing["accessionNumber"].replace("-", "")
     return f"{SEC_ARCHIVES}/{int(cik)}/{accession}/{filing['primaryDocument']}"
@@ -898,8 +918,13 @@ def main() -> None:
         if not is_exhibit_99_1_document(release_text):
             raise SystemExit("Supplied earnings-release URL must identify an Exhibit 99.1 document for the selected ticker.")
     historical_as_of = release.get("filingDate")
-    latest_10k = baseline_filing(filings, as_of=historical_as_of)
-    latest_10q = first_filing([filing for filing in filings if filing.get("filingDate", "") <= historical_as_of], "10-Q")
+    try:
+        latest_10k = baseline_filing(filings, as_of=historical_as_of)
+        latest_10q = first_filing([filing for filing in filings if filing.get("filingDate", "") <= historical_as_of], "10-Q")
+    except SystemExit:
+        filings = filings + archived_filings(session, submissions)
+        latest_10k = baseline_filing(filings, as_of=historical_as_of)
+        latest_10q = first_filing([filing for filing in filings if filing.get("filingDate", "") <= historical_as_of], "10-Q")
     print(f"Step 4/7: download baseline {latest_10k['form']}")
     ten_k_text = plain_text(get_text(session, accession_url(cik, latest_10k)))
     ten_q_text = plain_text(get_text(session, accession_url(cik, latest_10q)))

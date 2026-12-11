@@ -14,6 +14,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 import desk
+import company_valuation_service
 
 ROOT = Path(__file__).parent
 sys.path.insert(0, str(ROOT / "skills" / "spinoff-worksheet"))
@@ -257,6 +258,11 @@ def reconcile_recommendation_with_worksheet(report: str, evidence: dict, review:
 
 def final_report(run: Path) -> Path:
     evidence = json.loads((run / "evidence.json").read_text(encoding="utf-8"))
+    # Rebuild only the deterministic valuation from the already saved,
+    # point-in-time evidence. This keeps a resumed report aligned with current
+    # valuation safeguards without repeating SEC collection or any model role.
+    evidence["company_valuation"] = company_valuation_service.build(evidence)
+    (run / "evidence.json").write_text(json.dumps(evidence, indent=2, default=str), encoding="utf-8")
     names = []
     for key, source in evidence.get("sources", {}).items():
         if isinstance(source, dict) and source.get("accession"):
@@ -365,6 +371,8 @@ def final_report(run: Path) -> Path:
 
 
 def replay(source: Path) -> Path:
+    if not (source / "verified_report.md").is_file() or not (source / "report.md").is_file():
+        raise RuntimeError("Replay requires a completed saved agent report. This run has saved evidence only; resume or start research instead.")
     target = RUNS / f"{source.name}-replay-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
     shutil.copytree(source, target)
     if not (target / "worksheet.md").exists():
@@ -425,7 +433,11 @@ def main() -> None:
     args = parser.parse_args()
     if args.replay:
         start = time.monotonic(); print("order: replay → worksheet hook → final-report hook")
-        print(replay(args.replay.resolve())); elapsed("replay", start); return
+        try:
+            print(replay(args.replay.resolve())); elapsed("replay", start); return
+        except Exception as error:
+            print(f"RESEARCH_FAILED: {error}", flush=True)
+            raise SystemExit(1) from None
     if args.resume:
         start = time.monotonic(); print("order: validated resume → worksheet → verification hooks")
         try:

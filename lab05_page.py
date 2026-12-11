@@ -150,6 +150,12 @@ def overview(p,err):
   card('Free cash flow',money(value(fcf)),fcf.get('formula','Saved calculation')),
  ))
  company_valuation=x.get('company_valuation') or {};company_cases=company_valuation.get('scenarios') if company_valuation.get('status')=='complete' else {}
+ decision=company_valuation.get('recommendation') if isinstance(company_valuation.get('recommendation'),dict) else {}
+ # The saved deterministic decision is the controlling output whenever a
+ # completed company valuation exists.  Older reports can otherwise display
+ # a stale narrative rating after the valuation method has been upgraded.
+ if company_cases and decision.get('rating'):
+  recommendation={'rating':decision['rating'],'rationale':decision.get('rationale','')}
  low=(company_cases.get('bear') or {}).get('equity_value_per_share',calc.get('low_case_per_share'));middle=(company_cases.get('base') or {}).get('equity_value_per_share',calc.get('middle_case_per_share'));bull=(company_cases.get('bull') or {}).get('equity_value_per_share');market=price.get('value');plot_values=[v for v in (low,middle,bull,market) if isinstance(v,(int,float))]
  max_value=max(plot_values) if plot_values else None
  def valuation(label,v,market_row=False):
@@ -194,14 +200,16 @@ def overview(p,err):
  else:
   recommendation_card='<section class="recommendationCard neutral"><strong class="recommendationBadge">Not stated</strong><div class="recommendationCopy"><small>Report recommendation</small><p>No explicit Buy, Hold, Sell, or Insufficient Evidence recommendation was found in the saved final report.</p><p class="recommendationNote">No recommendation is inferred from worksheet valuation or purchase eligibility.</p></div></section>'
  valuation_note=(company_valuation.get('method','Company-specific valuation') if company_cases else 'Course worksheet benchmark')
- decision=company_valuation.get('recommendation') if isinstance(company_valuation.get('recommendation'),dict) else {}
  upside=decision.get('implied_upside_downside')
  implied=f'{float(upside)*100:+.1f}% to composite base' if isinstance(upside,(int,float)) else 'Not available'
  weights=[]
  for label,key in [('Forward P/E','forward_earnings_value'),('Forward P/S','forward_revenue_value'),('FCFF cross-check','fcff_crosscheck_value'),('Forward EV/revenue','forward_ev_revenue_value'),('Forward EV/gross profit','forward_ev_gross_profit_value')]:
   val=(company_cases.get('base') or {}).get(key)
   if isinstance(val,(int,float)):weights.append(f'{label}: {money(val)}')
+ method_weights=(company_valuation.get('assumptions') or {}).get('methodology_weights') or {}
+ weight_detail=', '.join(f'{str(key).replace("_"," ")}: {float(weight)*100:.0f}%' for key,weight in method_weights.items() if isinstance(weight,(int,float)))
  method_detail=(' · '.join(weights) if weights else 'Individual method results are not available for this saved valuation.')
+ if weight_detail: method_detail += f' · Weights: {weight_detail}'
  decision_detail=f'Composite implied upside/downside: {implied}. Conviction: {decision.get("conviction","Not available")}.'
  return f'''<section id="tab-overview" class="pane active"><section class="overview"><header class="overviewHead"><div><h2>Presentation overview</h2><p>{e(x.get('ticker') or p.name.split('-')[0].upper())} · Saved run {e(p.name)}</p></div><span class="overviewStatus {"ok" if not err else "warn"}">{e(final_status)}</span></header>{recommendation_card}<section class="overviewMetrics">{metric_cards}</section><section class="overviewLower"><section class="overviewSection"><h3>Value against market</h3><p class="ownerInline">{e(valuation_note)} · FCFF: <b>{e(money(company_valuation.get('fcff')) if company_cases else money(calc.get('owner_cash_flow')) if calc.get('owner_cash_flow') is not None else 'Not available')}</b></p><div class="valuationPlot">{valuation('Bear case' if company_cases else 'Low case',low)}{valuation('Base case' if company_cases else 'Middle case',middle)}{valuation('Bull case',bull) if company_cases else ''}{valuation('Market price',market,True)}</div><p class="recommendationNote">{e(decision_detail)}<br>{e(method_detail)}</p><div class="liquidityLine"><div><small>20-session average daily dollar volume</small><strong>{e(money(liquidity) if liquidity is not None else 'Not available')}</strong></div><span class="eligibility {"" if eligibility=='Allowed' else "unknown"}">Purchase: {e(eligibility)}</span></div></section><section class="overviewSection"><h3>Research workflow</h3><div class="workflow">{workflow}</div><div class="verificationLine"><div class="verificationCard">Final-report hook: <strong>{e('passed' if not err else 'needs attention')}</strong></div><div class="verificationCard {"" if verifier_exists else "warn"}">Saved verifier output: <strong>{e('available' if verifier_exists else 'not available')}</strong></div></div><h3 style="margin-top:16px">Missing information and limits</h3><p class="limitsLabel">Missing financial information</p><ul class="limits">{''.join(f'<li>{e(item)}</li>' for item in financial_gaps)}</ul><p class="limitsLabel">Methodological limitations</p><ul class="limits">{''.join(f'<li>{e(item)}</li>' for item in method_limits)}</ul></section></section></section></section>'''
 def runview(p):
