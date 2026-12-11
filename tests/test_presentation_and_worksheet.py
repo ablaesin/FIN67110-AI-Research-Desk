@@ -20,6 +20,11 @@ def annual(value: float, tag: str) -> dict:
 
 
 class PresentationAndWorksheetTests(unittest.TestCase):
+
+    def test_fractional_weighted_average_shares_are_rendered_and_verified_exactly(self) -> None:
+        """A valid XBRL share count must not be rounded into a hook failure."""
+        import worksheet
+        self.assertEqual(worksheet.shares_text(716.4), "716.4 shares")
     def test_metrics_use_verified_current_evidence_schema(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             run = Path(folder) / "ko-test"

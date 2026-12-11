@@ -386,6 +386,54 @@ def final_report(run: Path) -> Path:
     return out
 
 
+def _record_run_failure(run: Path, stage: str, error: Exception, recovery: str | None = None) -> None:
+    """Write a concise, actionable failure record for the web client."""
+    message = str(error).strip() or type(error).__name__
+    details = {
+        "stage": stage,
+        "error_type": type(error).__name__,
+        "message": message,
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "public_message": stage.replace("_", " ").capitalize() + " stopped: " + message + ". Saved evidence and completed work are available for recovery.",
+        "recovery": recovery or "Resume Research reuses validated SEC evidence and completed work, then reruns only the stage that needs repair.",
+    }
+    (run / "failure.json").write_text(json.dumps(details, indent=2), encoding="utf-8")
+    with (run / "diagnostics.log").open("a", encoding="utf-8") as log:
+        log.write(f"\n[{stage}] {message}\n")
+
+
+def verify_final_report_with_repair(run: Path) -> Path:
+    """Run the strict final hook and make one evidence-limited report repair.
+
+    The repair is deliberately bounded to one Strategy Manager regeneration.
+    It never changes saved evidence, calculations, or hook rules.
+    """
+    report = final_report(run)
+    command = [sys.executable, str(REPORT_HOOK), str(report)]
+    first = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
+    if first.returncode == 0:
+        (run / "failure.json").unlink(missing_ok=True)
+        return report
+    reason = (first.stderr or first.stdout or "Final-report verification failed.").strip()
+    print(reason, flush=True)
+    print("final-report hook: regenerating rejected report content from verified evidence", flush=True)
+    try:
+        import agent_team
+        agent_team.repair_report_for_external_hook(run, reason)
+        report = final_report(run)
+        second = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
+        if second.returncode == 0:
+            (run / "failure.json").unlink(missing_ok=True)
+            return report
+        final_reason = (second.stderr or second.stdout or "Final-report verification failed after repair.").strip()
+        print(final_reason, flush=True)
+        raise RuntimeError(final_reason)
+    except Exception as error:
+        _record_run_failure(run, "final_report_hook", error,
+                            "Resume Research reuses validated SEC evidence and completed agent work, then regenerates only the rejected report content.")
+        raise RuntimeError("Final-report verification could not complete after one evidence-limited repair pass.") from error
+
+
 def replay(source: Path) -> Path:
     if not (source / "verified_report.md").is_file() or not (source / "report.md").is_file():
         raise RuntimeError("Replay requires a completed saved agent report. This run has saved evidence only; resume or start research instead.")
@@ -393,10 +441,8 @@ def replay(source: Path) -> Path:
     shutil.copytree(source, target)
     if not (target / "worksheet.md").exists():
         subprocess.run([sys.executable, str(WORKSHEET), str(target), "--no-model"], check=True)
-    final_report(target)
     subprocess.run([sys.executable, str(HOOK), str(target / "worksheet.md")], check=True)
-    subprocess.run([sys.executable, str(REPORT_HOOK), str(target / "final_report.md")], check=True)
-    return target / "final_report.md"
+    return verify_final_report_with_repair(target)
 
 
 def resume(source: Path) -> Path:
@@ -424,11 +470,19 @@ def resume(source: Path) -> Path:
         subprocess.run([sys.executable, str(ROOT / "agent_team.py"), "--resume", str(target)], check=True, cwd=ROOT)
         command = [sys.executable, str(WORKSHEET), str(target)]
         subprocess.run(command, check=True, cwd=ROOT)
-        subprocess.run([sys.executable, str(HOOK), str(target / "worksheet.md")], check=True, cwd=ROOT)
-        report = final_report(target)
-        subprocess.run([sys.executable, str(REPORT_HOOK), str(report)], check=True, cwd=ROOT)
     except subprocess.CalledProcessError as error:
-        raise RuntimeError("Resume stopped before verification. Saved evidence and completed stages remain available.") from error
+        _record_run_failure(target, "resume_agent_or_worksheet", error)
+        raise RuntimeError("Resume stopped before worksheet verification. Saved evidence and completed stages remain available.") from error
+    try:
+        subprocess.run([sys.executable, str(HOOK), str(target / "worksheet.md")], check=True, cwd=ROOT)
+    except subprocess.CalledProcessError as error:
+        _record_run_failure(target, "worksheet_hook", error,
+                            "Resume Research retains the saved evidence and regenerates the worksheet from those facts.")
+        raise RuntimeError("Resume stopped at worksheet verification. Saved evidence and completed stages remain available.") from error
+    try:
+        verify_final_report_with_repair(target)
+    except Exception as error:
+        raise RuntimeError("Resume stopped at final-report verification. Saved evidence and completed stages remain available.") from error
     return target / "final_report.md"
 
 
@@ -503,10 +557,21 @@ def main() -> None:
     start = time.monotonic()
     command = [sys.executable, str(WORKSHEET), str(run)] + (["--no-model"] if args.offline_worksheet else [])
     if args.market_file: command += ["--market-file", str(args.market_file)]
-    subprocess.run(command, check=True); elapsed("worksheet", start)
-    start = time.monotonic(); subprocess.run([sys.executable, str(HOOK), str(run / "worksheet.md")], check=True); elapsed("worksheet hook", start)
-    report = final_report(run)
-    start = time.monotonic(); subprocess.run([sys.executable, str(REPORT_HOOK), str(report)], check=True); elapsed("final-report hook", start)
+    try:
+        subprocess.run(command, check=True); elapsed("worksheet", start)
+    except subprocess.CalledProcessError as error:
+        _record_run_failure(run, "worksheet", error)
+        raise SystemExit("RESEARCH_FAILED: Worksheet generation failed. Open the saved run or Resume Research.") from None
+    try:
+        start = time.monotonic(); subprocess.run([sys.executable, str(HOOK), str(run / "worksheet.md")], check=True); elapsed("worksheet hook", start)
+    except subprocess.CalledProcessError as error:
+        _record_run_failure(run, "worksheet_hook", error,
+                            "Resume Research retains the saved evidence and regenerates the worksheet from those facts.")
+        raise SystemExit("RESEARCH_FAILED: Worksheet verification failed. Open the saved run or Resume Research.") from None
+    try:
+        start = time.monotonic(); report = verify_final_report_with_repair(run); elapsed("final-report hook", start)
+    except Exception:
+        raise SystemExit("RESEARCH_FAILED: Final-report verification failed. Open the saved run or Resume Research.") from None
     print(report)
 
 

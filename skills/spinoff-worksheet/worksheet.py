@@ -29,7 +29,11 @@ def money(value: float) -> str:
 
 def shares_text(value: float) -> str:
     """Render a share count as shares, never as a currency amount."""
-    return f"{value:,.0f} shares"
+    # XBRL weighted-average shares can contain a decimal (for example,
+    # 716.4 million).  Rounding it in the rendered claim makes the strict
+    # worksheet hook reject an otherwise valid saved fact.
+    text = f"{value:,.3f}".rstrip("0").rstrip(".")
+    return f"{text} shares"
 
 
 def same_annual_filing(*items: dict | None) -> bool:

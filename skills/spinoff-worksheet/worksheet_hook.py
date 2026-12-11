@@ -34,7 +34,7 @@ def verify(path: Path) -> None:
             key = marker.group(1)
             expected = evidence.get("annual_numbers", {}).get(key, {}).get("value")
             if key == "diluted_weighted_average_shares":
-                stated = re.search(r":\s*([\d,]+)\s+shares\b", line, re.I)
+                stated = re.search(r":\s*([\d,]+(?:\.\d+)?)\s+shares\b", line, re.I)
                 stated_value = float(stated.group(1).replace(",", "")) if stated else None
             else:
                 stated = re.search(r":\s*((?:-?\$|\$-?)[\d,]+(?:\.\d+)?)", line)

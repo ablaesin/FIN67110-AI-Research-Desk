@@ -480,6 +480,68 @@ def resume_workflow(run_dir: Path) -> Path:
     return run_dir / "verified_report.md"
 
 
+def repair_report_for_external_hook(run_dir: Path, hook_error: str) -> Path:
+    """Regenerate a rejected manager report from saved evidence once.
+
+    The final-report hook is intentionally stricter than the semantic model
+    verifier.  A failed hook must therefore lead to a bounded, source-limited
+    repair, not to a weaker hook or to an edited numeric claim.  This function
+    is used only after the normal report has already been generated.
+    """
+    evidence = saved_evidence_for_resume(run_dir)
+    report_path = run_dir / "report.md"
+    if not report_path.is_file():
+        raise RuntimeError("Final-report repair requires the saved manager report.")
+    original = report_path.read_text(encoding="utf-8")
+    allowed = {
+        "sources": evidence.get("sources", {}),
+        "annual_numbers": evidence.get("annual_numbers", {}),
+        "ratios_calculated_in_code": evidence.get("ratios_calculated_in_code", {}),
+        "price": evidence.get("price", {}),
+        "earnings_release_excerpt": str(evidence.get("earnings_release_excerpt", ""))[:6_000],
+        "business_and_mda_excerpt": str(evidence.get("business_and_mda_excerpt", ""))[:3_000],
+    }
+    task = (
+        "Regenerate the complete five-section manager report after a strict numeric-evidence hook rejected it. "
+        "Use only the supplied saved evidence. Do not retain a number merely because it appears in the prior report. "
+        "For a derived amount, either show its explicit arithmetic using supported inputs or omit the derived total. "
+        "Do not change the deterministic valuation decision; do not invent facts, guidance, peer data, or a rating. "
+        "Return exactly these five sections: " + "; ".join(SECTION_NAMES) + "."
+    )
+    context = {
+        "strict_hook_failure": hook_error,
+        "prior_manager_report": original,
+        "verified_evidence": allowed,
+    }
+    try:
+        repaired = desk.model_call(
+            desk.gemini_client(), "Strategy Manager Hook Repair", task, context,
+            "A complete five-section Markdown report containing only supported claims.", role_text("strategy_manager"),
+        )
+    except Exception as error:
+        record_failure(run_dir, "final_report_hook_repair", error)
+        raise
+    missing = manager_requirements_missing(repaired)
+    if missing:
+        raise RuntimeError("Final-report repair omitted required content: " + ", ".join(missing))
+    sources = evidence["sources"]
+    repaired = (
+        f"{evidence['ticker'].upper()} — filings: {sources['latest_10k'].get('form', '10-K')} {sources['latest_10k']['accession']}; "
+        f"10-Q {sources['latest_10q']['accession']}; earnings release 8-K {sources['earnings_release']['accession']}\n\n"
+        + repaired
+    )
+    repaired = peer_operating_margin_comparison(repaired, evidence)
+    repaired = enforce_recommendation_policy(repaired, evidence)
+    verified = node_verifier({"run_dir": str(run_dir), "report": repaired, "evidence": evidence})["verified_report"]
+    report_path.write_text(repaired, encoding="utf-8")
+    (run_dir / "verified_report.md").write_text(verified, encoding="utf-8")
+    save_node(run_dir, "strategy_manager_hook_repair", {
+        "input": {"hook_error": hook_error, "task": task},
+        "output": repaired,
+    })
+    return report_path
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("ticker", nargs="?")

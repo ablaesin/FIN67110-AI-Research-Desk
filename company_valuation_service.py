@@ -633,15 +633,21 @@ def _forward_growth(evidence: dict[str, Any], *, profitable: bool) -> tuple[floa
     usable_earnings = earnings_cagr if earnings_cagr is not None and -.15 <= earnings_cagr <= .30 else None
     observed = (revenue_cagr + usable_earnings) / 2 if usable_earnings is not None else revenue_cagr
     guidance = _guidance_growth(evidence)
-    # A one-year explicit total-revenue guide informs, but cannot dominate, a
-    # multi-year forecast. This is a fixed method across issuers.
-    if guidance is not None:
-        observed = .65 * observed + .35 * guidance
+    # An explicit full-year *consolidated* revenue guide is the best dated
+    # evidence for the next fiscal year.  Do not let an unusually strong
+    # multi-year historical CAGR overwhelm that one-year management outlook.
+    # Historical growth still appears in the saved assumptions and supports
+    # the scenario range, but it is not blended mechanically into the base
+    # year forecast.
+    selected = guidance if guidance is not None else observed
     cap = .25 if profitable else .35
-    return max(-.05, min(cap, observed)), {"historical_revenue_cagr": revenue_cagr,
+    selected_capped = max(-.05, min(cap, selected))
+    return selected_capped, {"historical_revenue_cagr": revenue_cagr,
                                              "historical_net_income_cagr": earnings_cagr,
                                              "annual_revenue_guidance_growth": guidance,
-                                             "selected_forward_growth_anchor": observed}
+                                             "selected_forward_growth_anchor": selected_capped,
+                                             "uncapped_forward_growth_anchor": selected,
+                                             "growth_anchor_source": "explicit consolidated annual revenue guidance" if guidance is not None else "reported historical revenue and earnings trend"}
 
 
 def _multiple_case(multiples: dict[str, Any] | None, peer: float | None, scenario: str) -> float | None:
@@ -769,7 +775,7 @@ def _comparable_operating_company(evidence: dict[str, Any]) -> dict[str, Any] | 
          "peer_median_forward_ev_revenue": peer_ev_revenue, "peer_median_forward_ev_gross_profit": peer_ev_gp,
          "net_debt_for_ev_bridge": net_debt,
          "methodology_weights": method_weights,
-         "scenario_rules": "Forecast revenue and earnings use reported multi-year growth, optionally tempered by explicit full-year total-revenue guidance. Bear/base/bull shift that anchor by -4/0/+4 points. Positive-earnings issuers weight forward P/E 70% and forward P/S 30%; loss makers use forward EV/revenue and EV/gross-profit where gross profit and a dated net-debt bridge are available, otherwise forward P/S."},
+         "scenario_rules": "Forecast revenue and earnings use explicit full-year consolidated revenue guidance when available; otherwise they use reported multi-year growth. Bear/base/bull shift that anchor by -4/0/+4 points. Positive-earnings issuers weight forward P/E 70% and forward P/S 30%; loss makers use forward EV/revenue and EV/gross-profit where gross profit and a dated net-debt bridge are available, otherwise forward P/S."},
         cost_of_equity=risk_free + _beta * erp,
         limitations=["Comparable valuation uses historical issuer and peer market multiples. Compustat annual fundamentals do not identify filing-time availability, so the multiples are a dated cross-check and not a replacement for filing-based forecasts."],
     )

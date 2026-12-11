@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 import agent_team
 import desk
 import lab05_page
+import one_desk
 
 
 def evidence() -> dict:
@@ -98,10 +99,30 @@ class ReliabilityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             run = Path(folder) / "test-run"; run.mkdir()
             (run / "evidence.json").write_text(json.dumps(evidence()), encoding="utf-8")
-            (run / "failure.json").write_text(json.dumps({"public_message": "test"}), encoding="utf-8")
+            (run / "failure.json").write_text(json.dumps({"stage": "final_report_hook", "message": "refused: saved claim is unsupported", "recovery": "Resume will repair the rejected report content."}), encoding="utf-8")
             markup = lab05_page.runview(run)
         self.assertIn('name="resume_run"', markup)
         self.assertIn("Resume Research", markup)
+        self.assertIn("final report hook", markup)
+        self.assertIn("saved claim is unsupported", markup)
+
+    def test_final_report_hook_gets_one_evidence_limited_repair_pass(self) -> None:
+        """A rejected generated claim triggers repair; the strict hook still reruns."""
+        from subprocess import CompletedProcess
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            report = run / "final_report.md"
+            report.write_text("synthetic", encoding="utf-8")
+            calls = []
+            def fake_hook(*_args, **_kwargs):
+                calls.append(1)
+                return CompletedProcess([], 1, "", "refused: unsupported synthetic claim") if len(calls) == 1 else CompletedProcess([], 0, "", "")
+            with patch.object(one_desk, "final_report", return_value=report), \
+                 patch.object(one_desk.subprocess, "run", side_effect=fake_hook), \
+                 patch.object(agent_team, "repair_report_for_external_hook") as repair:
+                self.assertEqual(one_desk.verify_final_report_with_repair(run), report)
+            repair.assert_called_once()
+            self.assertEqual(len(calls), 2)
 
 
 if __name__ == "__main__":

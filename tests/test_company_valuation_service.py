@@ -130,6 +130,18 @@ class CompanyValuationServiceTests(unittest.TestCase):
         )}
         self.assertAlmostEqual(company_valuation_service._guidance_growth(evidence), .08)
 
+    def test_explicit_annual_guidance_controls_the_next_year_growth_anchor(self) -> None:
+        evidence = {
+            "financial_inputs": {"annual_history": {
+                "revenue": [{"value": 300.0}, {"value": 150.0}, {"value": 100.0}],
+                "net_income": [{"value": 30.0}, {"value": 15.0}, {"value": 10.0}],
+            }},
+            "earnings_release_excerpt": "For the fiscal year, consolidated revenue is expected to grow 12%.",
+        }
+        anchor, detail = company_valuation_service._forward_growth(evidence, profitable=True)
+        self.assertAlmostEqual(anchor, .12)
+        self.assertEqual(detail["growth_anchor_source"], "explicit consolidated annual revenue guidance")
+
     def test_completed_valuation_uses_symmetric_fifteen_percent_decision_threshold(self) -> None:
         result = {"status": "complete", "market_price": 100,
                   "scenarios": {"bear": {"equity_value_per_share": 110}, "base": {"equity_value_per_share": 116}, "bull": {"equity_value_per_share": 125}}}
