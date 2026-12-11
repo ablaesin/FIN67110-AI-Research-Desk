@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -11,6 +12,14 @@ import company_valuation_service
 
 
 class CompanyValuationServiceTests(unittest.TestCase):
+
+    def test_failed_loss_maker_alternative_does_not_abort_the_research_run(self) -> None:
+        evidence = {"financial_inputs": {"tax": {"tax_treatment": "loss_making_no_effective_tax_rate"}}}
+        with patch.object(company_valuation_service, "_revenue_profitability_value", side_effect=company_valuation_service.valuation.ValuationInputError("non-positive equity value")), \
+             patch.object(company_valuation_service, "_earnings_book_value", return_value=None):
+            result = company_valuation_service._legacy_build(evidence)
+        self.assertEqual(result["status"], "not_ready")
+        self.assertIn("revenue-to-profitability valuation was not completed", " ".join(result["limitations"]))
     def test_old_runs_are_labelled_not_ready(self) -> None:
         result = company_valuation_service.build({})
         self.assertEqual(result["status"], "not_ready")

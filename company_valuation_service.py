@@ -474,6 +474,29 @@ def _revenue_profitability_value(evidence: dict[str, Any]) -> dict[str, Any] | N
     return output
 
 
+def _safe_alternative_value(evidence: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+    """Attempt appropriate non-FCFF methods without aborting evidence collection.
+
+    A loss-making issuer can have net debt larger than the present value of a
+    cautious revenue-to-profitability scenario. That is an important valuation
+    limitation, not a reason to discard otherwise valid SEC and market data or
+    fail the entire ticker-only workflow.
+    """
+    limitations: list[str] = []
+    for label, builder in (
+        ("revenue-to-profitability valuation", _revenue_profitability_value),
+        ("earnings/book-value valuation", _earnings_book_value),
+    ):
+        try:
+            result = builder(evidence)
+        except (KeyError, TypeError, ValueError, valuation.ValuationInputError) as error:
+            limitations.append(f"{label} was not completed: {error}")
+            continue
+        if result is not None:
+            return result, limitations
+    return None, limitations
+
+
 def _legacy_build(evidence: dict[str, Any]) -> dict[str, Any]:
     """Return either a complete FCFF range or explicit, reviewable blockers."""
     result: dict[str, Any] = {"method": "deterministic FCFF valuation; separate from the course worksheet", "status": "not_ready", "limitations": []}
@@ -488,9 +511,10 @@ def _legacy_build(evidence: dict[str, Any]) -> dict[str, Any]:
     # forward-profitability valuation, so try those methods before reporting
     # an unavailable value.
     if tax.get("tax_treatment") not in {"profitable_calculated_effective_tax_rate", "profitable_reported_effective_tax_rate"}:
-        alternate = _revenue_profitability_value(evidence) or _earnings_book_value(evidence)
+        alternate, alternate_limits = _safe_alternative_value(evidence)
         if alternate is not None:
             return alternate
+        result["limitations"].extend(alternate_limits)
         result["limitations"].append("A positive, applicable annual effective tax rate is unavailable; conventional NOPAT is not calculated.")
         return result
     if market.get("error"):
@@ -560,10 +584,11 @@ def _legacy_build(evidence: dict[str, Any]) -> dict[str, Any]:
             result["relative_valuation_crosscheck"] = relative
         return _attach_consistency_review(result)
     except (KeyError, TypeError, ValueError, valuation.ValuationInputError) as error:
-        alternate = _earnings_book_value(evidence) or _revenue_profitability_value(evidence)
+        alternate, alternate_limits = _safe_alternative_value(evidence)
         if alternate is not None:
             alternate.setdefault("limitations", []).append("FCFF was not used: " + str(error))
             return alternate
+        result["limitations"].extend(alternate_limits)
         result["limitations"].append(str(error))
         return result
 
