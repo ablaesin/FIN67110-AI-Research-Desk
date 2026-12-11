@@ -404,7 +404,7 @@ def _revenue_profitability_value(evidence: dict[str, Any]) -> dict[str, Any] | N
     return output
 
 
-def build(evidence: dict[str, Any]) -> dict[str, Any]:
+def _legacy_build(evidence: dict[str, Any]) -> dict[str, Any]:
     """Return either a complete FCFF range or explicit, reviewable blockers."""
     result: dict[str, Any] = {"method": "deterministic FCFF valuation; separate from the course worksheet", "status": "not_ready", "limitations": []}
     financial = evidence.get("financial_inputs", {})
@@ -496,3 +496,214 @@ def build(evidence: dict[str, Any]) -> dict[str, Any]:
             return alternate
         result["limitations"].append(str(error))
         return result
+
+
+def _quantile(data: dict[str, Any] | None, key: str) -> float | None:
+    try:
+        value = float((data or {})[key])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _peer_median(relative: dict[str, Any], metric: str) -> float | None:
+    values: list[float] = []
+    for symbol in relative.get("peers", []):
+        stats = relative.get("by_ticker", {}).get(symbol, {}).get(f"{metric}_multiple")
+        candidate = _quantile(stats, "median")
+        if candidate is not None:
+            values.append(candidate)
+    return sorted(values)[len(values) // 2] if values else None
+
+
+def _guidance_growth(evidence: dict[str, Any]) -> float | None:
+    """Read an explicit annual revenue-growth percentage from the saved release.
+
+    Product-revenue and non-GAAP-margin guidance are not silently translated
+    into total-revenue or GAAP assumptions.  Only guidance labelled as annual
+    revenue is used, and it remains a dated forecast assumption.
+    """
+    import re
+    text = str(evidence.get("earnings_release_excerpt") or "")
+    values: list[float] = []
+    for line in text.splitlines():
+        lower = line.lower()
+        if not ("revenue" in lower and ("full-year" in lower or "full year" in lower or "fiscal year" in lower)):
+            continue
+        # Product, subscription, or segment guidance is not assumed to equal
+        # consolidated revenue. It remains report evidence, not this forecast.
+        if any(term in lower for term in ("product revenue", "subscription revenue", "segment revenue")):
+            continue
+        for match in re.findall(r"(\d{1,2}(?:\.\d+)?)\s*%", line):
+            if 0 < float(match) <= 50:
+                values.append(float(match) / 100)
+    return max(values) if values else None
+
+
+def _forward_growth(evidence: dict[str, Any], *, profitable: bool) -> tuple[float, dict[str, Any]] | None:
+    inputs = evidence.get("financial_inputs", {})
+    revenue_cagr = _observed_cagr(_history(inputs, "revenue"))
+    if revenue_cagr is None:
+        return None
+    earnings_cagr = _observed_cagr(_history(inputs, "net_income")) if profitable else None
+    usable_earnings = earnings_cagr if earnings_cagr is not None and -.15 <= earnings_cagr <= .30 else None
+    observed = (revenue_cagr + usable_earnings) / 2 if usable_earnings is not None else revenue_cagr
+    guidance = _guidance_growth(evidence)
+    # A one-year explicit total-revenue guide informs, but cannot dominate, a
+    # multi-year forecast. This is a fixed method across issuers.
+    if guidance is not None:
+        observed = .65 * observed + .35 * guidance
+    cap = .25 if profitable else .35
+    return max(-.05, min(cap, observed)), {"historical_revenue_cagr": revenue_cagr,
+                                             "historical_net_income_cagr": earnings_cagr,
+                                             "annual_revenue_guidance_growth": guidance,
+                                             "selected_forward_growth_anchor": observed}
+
+
+def _multiple_case(multiples: dict[str, Any] | None, peer: float | None, scenario: str) -> float | None:
+    own_key = {"bear": "p25", "base": "median", "bull": "p75"}[scenario]
+    own = _quantile(multiples, own_key)
+    if scenario == "base" and own is not None and peer is not None:
+        # Target history has priority. A peer median adds an independent
+        # current-industry check without replacing issuer economics.
+        return .65 * own + .35 * peer
+    return own or peer
+
+
+def _comparable_operating_company(evidence: dict[str, Any]) -> dict[str, Any] | None:
+    """Forward earnings and revenue-multiple valuation for non-financial firms.
+
+    This replaces residual income as the ordinary fallback.  It uses dated
+    reported inputs, a transparent one-year forward estimate, and the target's
+    own historical and selected-peer valuation distributions.  It does not
+    call an LLM or backsolve a multiple from the observed share price.
+    """
+    core = _market_core(evidence)
+    if core is None:
+        return None
+    price, _beta, risk_free, erp, shares = core
+    relative = evidence.get("relative_valuation", {})
+    if not isinstance(relative, dict):
+        return None
+    target = str(relative.get("target") or evidence.get("ticker") or "").upper()
+    target_stats = relative.get("by_ticker", {}).get(target, {})
+    revenue = _number(evidence, "revenue")
+    eps = _number(evidence, "diluted_eps")
+    operating_income = _number(evidence, "operating_income")
+    profitable = bool(eps and eps > 0 and operating_income and operating_income > 0)
+    growth = _forward_growth(evidence, profitable=profitable)
+    if growth is None or revenue is None or revenue <= 0:
+        return None
+    growth_anchor, growth_detail = growth
+    scenarios = {"bear": max(-.05, growth_anchor - .04), "base": growth_anchor, "bull": min(.35, growth_anchor + .04)}
+    earnings_stats = target_stats.get("earnings_multiple")
+    revenue_stats = target_stats.get("revenue_multiple")
+    peer_pe, peer_ps = _peer_median(relative, "earnings"), _peer_median(relative, "revenue")
+    ev_revenue_stats = target_stats.get("ev_revenue_multiple")
+    ev_gp_stats = target_stats.get("ev_gross_profit_multiple")
+    peer_ev_revenue, peer_ev_gp = _peer_median(relative, "ev_revenue"), _peer_median(relative, "ev_gross_profit")
+    gross_profit = _number(evidence, "gross_profit")
+    balances = evidence.get("financial_inputs", {}).get("balance_sheet", {})
+    cash = (balances.get("cash_and_cash_equivalents") or {}).get("value")
+    current_debt = (balances.get("current_debt") or {}).get("value")
+    long_debt = (balances.get("long_term_debt") or {}).get("value")
+    net_debt = None
+    try:
+        net_debt = float(current_debt or 0) + float(long_debt or 0) - float(cash)
+    except (TypeError, ValueError):
+        pass
+    cases: dict[str, float] = {}
+    method_values: dict[str, dict[str, float]] = {}
+    for scenario, forecast_growth in scenarios.items():
+        forward_revenue_per_share = revenue * (1 + forecast_growth) / shares
+        ps = _multiple_case(revenue_stats, peer_ps, scenario)
+        revenue_value = forward_revenue_per_share * ps if ps is not None else None
+        earnings_value = None
+        pe = _multiple_case(earnings_stats, peer_pe, scenario)
+        if profitable and eps is not None and pe is not None:
+            # Earnings grow at the same initially observable operating rate;
+            # the report labels this as a forecast assumption, not guidance.
+            earnings_value = eps * (1 + forecast_growth) * pe
+        ev_revenue_value = ev_gp_value = None
+        ev_rev_multiple = _multiple_case(ev_revenue_stats, peer_ev_revenue, scenario)
+        ev_gp_multiple = _multiple_case(ev_gp_stats, peer_ev_gp, scenario)
+        if not profitable and net_debt is not None:
+            enterprise = forward_revenue_per_share * shares * ev_rev_multiple if ev_rev_multiple is not None else None
+            if enterprise is not None:
+                ev_revenue_value = (enterprise - net_debt) / shares
+            if gross_profit and gross_profit > 0 and ev_gp_multiple is not None:
+                gross_margin = gross_profit / revenue
+                gp_enterprise = forward_revenue_per_share * shares * gross_margin * ev_gp_multiple
+                ev_gp_value = (gp_enterprise - net_debt) / shares
+        available = [value for value in (earnings_value, revenue_value, ev_revenue_value, ev_gp_value) if value is not None and value > 0]
+        if not available:
+            return None
+        # Positive-earnings companies receive 70% forward P/E and 30% P/S.
+        # Loss makers use revenue only until a sourceable forward EPS exists.
+        if profitable:
+            cases[scenario] = (.70 * earnings_value + .30 * revenue_value) if earnings_value is not None and revenue_value is not None else available[0]
+        else:
+            ev_values = [value for value in (ev_revenue_value, ev_gp_value) if value is not None and value > 0]
+            cases[scenario] = sum(ev_values) / len(ev_values) if ev_values else available[0]
+        method_values[scenario] = {"forward_growth": forecast_growth,
+                                   "forward_revenue_per_share": forward_revenue_per_share,
+                                   "forward_revenue_multiple": ps,
+                                   "forward_revenue_value": revenue_value,
+                                   "forward_earnings_multiple": pe,
+                                   "forward_earnings_value": earnings_value,
+                                   "forward_ev_revenue_multiple": ev_rev_multiple,
+                                   "forward_ev_revenue_value": ev_revenue_value,
+                                   "forward_ev_gross_profit_multiple": ev_gp_multiple,
+                                   "forward_ev_gross_profit_value": ev_gp_value}
+    method = ("forward earnings and forward revenue comparable-company valuation"
+              if profitable else "forward EV/revenue and EV/gross-profit comparable-company valuation; current earnings are not positive")
+    result = _alternative_result(
+        evidence, method, cases,
+        {**growth_detail, "target_historical_multiples": target_stats,
+         "peer_median_forward_pe": peer_pe, "peer_median_forward_ps": peer_ps,
+         "peer_median_forward_ev_revenue": peer_ev_revenue, "peer_median_forward_ev_gross_profit": peer_ev_gp,
+         "net_debt_for_ev_bridge": net_debt,
+         "scenario_rules": "Forecast revenue and earnings use reported multi-year growth, optionally tempered by explicit full-year total-revenue guidance. Bear/base/bull shift that anchor by -4/0/+4 points. Positive-earnings issuers weight forward P/E 70% and forward P/S 30%; loss makers use forward EV/revenue and EV/gross-profit where gross profit and a dated net-debt bridge are available, otherwise forward P/S."},
+        cost_of_equity=risk_free + _beta * erp,
+        limitations=["Comparable valuation uses historical issuer and peer market multiples. Compustat annual fundamentals do not identify filing-time availability, so the multiples are a dated cross-check and not a replacement for filing-based forecasts."],
+    )
+    for scenario, values in method_values.items():
+        result["scenarios"][scenario].update(values)
+    return result
+
+
+def _financial_institution(evidence: dict[str, Any]) -> bool:
+    return str(evidence.get("peer_selection", {}).get("target_sic") or "").startswith(("60", "61", "62", "63", "64", "67"))
+
+
+def build(evidence: dict[str, Any]) -> dict[str, Any]:
+    """Select an appropriate professional valuation framework.
+
+    Operating companies use forward comparable valuation first. A complete
+    FCFF model remains an independent cross-check and is blended only when its
+    enterprise-to-equity bridge is fully sourced. Financial institutions keep
+    the residual-income method because book capital is central to their model.
+    """
+    if _financial_institution(evidence):
+        legacy = _legacy_build(evidence)
+        legacy.setdefault("limitations", []).append("Financial-institution classification: residual income remains appropriate because regulatory capital and book value are core valuation inputs.")
+        return legacy
+    comparable = _comparable_operating_company(evidence)
+    legacy = _legacy_build(evidence)
+    if comparable is None:
+        return legacy
+    # Use FCFF only when the older engine completed a full, sourced bridge.
+    # Do not use its residual-income fallback for an operating company.
+    if legacy.get("status") == "complete" and str(legacy.get("method", "")).startswith("deterministic FCFF"):
+        for scenario in ("bear", "base", "bull"):
+            dcf = float(legacy["scenarios"][scenario]["equity_value_per_share"])
+            comp = float(comparable["scenarios"][scenario]["equity_value_per_share"])
+            comparable["scenarios"][scenario]["fcff_crosscheck_value"] = dcf
+            comparable["scenarios"][scenario]["equity_value_per_share"] = .65 * comp + .35 * dcf
+        comparable["method"] += "; blended 65% comparable valuation and 35% fully sourced multi-stage FCFF"
+        comparable["fcff"] = legacy.get("fcff")
+        comparable["wacc"] = legacy.get("wacc")
+        comparable["sensitivity"] = legacy.get("sensitivity")
+        comparable["reverse_dcf_five_year_fcff_growth"] = legacy.get("reverse_dcf_five_year_fcff_growth")
+        comparable.setdefault("limitations", []).extend(legacy.get("limitations", []))
+    return _attach_consistency_review(comparable)

@@ -307,6 +307,7 @@ def earnings_release_time(filing: dict[str, str], release_text: str) -> tuple[da
 
 ANNUAL_TAGS: dict[str, tuple[str, ...]] = {
     "revenue": ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet"),
+    "gross_profit": ("GrossProfit",),
     "operating_income": ("OperatingIncomeLoss",),
     # These two facts support a disclosed effective-tax-rate calculation for
     # after-tax operating income.  They are not substitutes for net income.
@@ -346,6 +347,7 @@ ANNUAL_TAGS: dict[str, tuple[str, ...]] = {
 # balance-sheet facts are selected at that filing's fiscal year end.
 VALUATION_FLOW_TAGS: dict[str, tuple[str, ...]] = {
     "revenue": ANNUAL_TAGS["revenue"],
+    "gross_profit": ANNUAL_TAGS["gross_profit"],
     "operating_income": ANNUAL_TAGS["operating_income"],
     "net_income": ANNUAL_TAGS["net_income"],
     "cash_from_operations": ANNUAL_TAGS["cash_from_operations"],

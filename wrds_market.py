@@ -115,7 +115,7 @@ def relative_multiples(db: Any, ticker: str, peers: list[str], cutoff: date) -> 
     if not symbols:
         raise WRDSMarketError("No valid tickers were supplied for relative-valuation retrieval.")
     query = """
-        SELECT tic, datadate, prcc_f, epspx, csho, sale
+        SELECT tic, datadate, prcc_f, epspx, csho, sale, gp, dlc, dltt, che
         FROM comp.funda
         WHERE tic = ANY(%(symbols)s) AND datadate <= %(cutoff)s
           AND indfmt = 'INDL' AND datafmt = 'STD' AND popsrc = 'D' AND consol = 'C'
@@ -127,6 +127,8 @@ def relative_multiples(db: Any, ticker: str, peers: list[str], cutoff: date) -> 
         subset = rows[rows["tic"] == symbol].head(RELATIVE_LOOKBACK_YEARS)
         earnings: list[float] = []
         revenue: list[float] = []
+        ev_revenue: list[float] = []
+        ev_gross_profit: list[float] = []
         dates: list[date] = []
         for row in subset.itertuples(index=False):
             try:
@@ -141,17 +143,27 @@ def relative_multiples(db: Any, ticker: str, peers: list[str], cutoff: date) -> 
                     multiple = float(row.prcc_f) * float(row.csho) / float(row.sale)
                     if .05 <= multiple <= 100:
                         revenue.append(multiple)
+                    enterprise = float(row.prcc_f) * float(row.csho) + float(row.dlc or 0) + float(row.dltt or 0) - float(row.che or 0)
+                    ev_sales = enterprise / float(row.sale)
+                    if .05 <= ev_sales <= 100:
+                        ev_revenue.append(ev_sales)
+                    if row.gp is not None and float(row.gp) > 0:
+                        ev_gp = enterprise / float(row.gp)
+                        if .05 <= ev_gp <= 150:
+                            ev_gross_profit.append(ev_gp)
             except (TypeError, ValueError):
                 continue
         per_ticker[symbol] = {
             "earnings_multiple": _quantiles(earnings),
             "revenue_multiple": _quantiles(revenue),
+            "ev_revenue_multiple": _quantiles(ev_revenue),
+            "ev_gross_profit_multiple": _quantiles(ev_gross_profit),
             "period_start": min(dates).isoformat() if dates else None,
             "period_end": max(dates).isoformat() if dates else None,
         }
     return {
         "source": "WRDS Compustat annual fundamentals and fiscal-year closing prices",
-        "method": "five most recent fiscal observations through the valuation cutoff; P/E = fiscal-year closing price / basic EPS; P/S = fiscal-year closing price × shares outstanding / revenue; P/E screened to 3x–80x",
+        "method": "five most recent fiscal observations through the valuation cutoff; P/E = fiscal-year closing price / basic EPS; P/S = fiscal-year closing price × shares outstanding / revenue; EV/revenue and EV/gross profit = market capitalization plus debt less cash divided by the stated metric; P/E screened to 3x–80x",
         "information_limit": "Compustat funda does not provide a filing-time availability field. This is a historical and peer relative-valuation cross-check, not a point-in-time controlling intrinsic valuation.",
         "target": ticker.upper(), "peers": [item for item in symbols if item != ticker.upper()], "by_ticker": per_ticker,
     }
