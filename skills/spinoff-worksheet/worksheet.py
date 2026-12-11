@@ -236,13 +236,34 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
         "middle_case_per_share": values["middle"] if values else None,
         "price_against_low_case": (float(price["value"]) / values["low"] - 1) if values and price_available else None,
     }
+    # A local LSEG file remains accepted.  A point-in-time WRDS summary may
+    # also be present in evidence when the authorized source covered the
+    # release date.  Both paths retain the method and observation count; no
+    # raw vendor rows are written to the run.
     liquidity_summary = market_data.average_dollar_volume(market_file, ticker, date.fromisoformat(price["date"])) if market_file and price_available else None
-    liquidity = (float(liquidity_summary["average"]), market_file.name) if liquidity_summary else None
+    saved_market = evidence.get("market_data") if isinstance(evidence.get("market_data"), dict) else {}
+    if liquidity_summary:
+        liquidity_source = market_file.name
+        liquidity_method = f"{market_data.dollar_volume_method(market_file)}; average through selected pre-release close"
+    elif price_available and isinstance(saved_market.get("average_daily_dollar_volume"), (int, float)):
+        liquidity_summary = {
+            "average": float(saved_market["average_daily_dollar_volume"]),
+            "start": date.fromisoformat(str(saved_market["start"])),
+            "end": date.fromisoformat(str(saved_market["end"])),
+            "observations": int(saved_market.get("observations", 0)),
+        }
+        liquidity_source = str(saved_market.get("source", "authorized saved market-data summary"))
+        liquidity_method = str(saved_market.get("method", "authorized market-data method"))
+    else:
+        liquidity_source = ""
+        liquidity_method = ""
+    liquidity = (float(liquidity_summary["average"]), liquidity_source) if liquidity_summary else None
     if liquidity:
         evidence["market_data"] = {
+            **saved_market,
             "average_daily_dollar_volume": liquidity[0],
-            "source": market_file.name,
-            "method": f"{market_data.dollar_volume_method(market_file)}; average through selected pre-release close",
+            "source": liquidity_source,
+            "method": liquidity_method,
             "start": liquidity_summary["start"].isoformat(), "end": liquidity_summary["end"].isoformat(),
             "observations": liquidity_summary["observations"],
         }
@@ -285,9 +306,9 @@ def build(run_dir: Path, no_model: bool, market_file: Path | None = None) -> Pat
         *value_lines, price_line, release_timestamp_line, "",
         "## Peer comparison", *peer_lines(evidence.get("peers", {})), "",
         "## Liquidity",
-        (f"average daily dollar volume: {money(liquidity[0])}; source: {liquidity[1]}; {market_data.dollar_volume_method(market_file)}; {liquidity_summary['observations']} observations from {liquidity_summary['start']} through {liquidity_summary['end']} [liquidity: average(daily value traded)]\n"
+        (f"average daily dollar volume: {money(liquidity[0])}; source: {liquidity[1]}; {liquidity_method}; {liquidity_summary['observations']} observations from {liquidity_summary['start']} through {liquidity_summary['end']} [liquidity: average daily dollar volume]\n"
          f"purchase size: {'allowed' if 10000 <= liquidity[0] * 0.10 else 'not determined'}; $10,000 project limit against 10% of average daily dollar volume"
-         if liquidity else "average daily dollar volume: not known; purchase size: not determined; supply an official LSEG close-and-value-traded export with --market-file."), "",
+         if liquidity else "average daily dollar volume: not known; purchase size: not determined; provide an authorized market-data source."), "",
         "## Judgment", judgment, "", "## Release view", release_view,
         f"conviction: {conviction}; worksheet-method conviction rule.", "", "## Not known",
         *( ["- after-tax operating income"] if after_tax_operating_income is None else []),
