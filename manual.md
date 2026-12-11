@@ -108,6 +108,36 @@ whether the saved filings and timing documentation supported what the project re
 Checkpoints 3 and 4 were submitted to Brightspace, as confirmed by the team. The presentation
 date and session number remain pending because they are not recorded in this repository.
 
+## Current valuation implementation
+
+The original course worksheet remains available as a historical benchmark. New
+nonfinancial runs use a separate, deterministic valuation layer: forward P/E and
+P/S for profitable operating companies, and forward EV/revenue and EV/gross-profit
+where a loss-making operating company has dated gross-profit, cash, and debt inputs.
+Bear, base, and bull cases use the target's dated historical multiple distribution.
+Peer medians are shown as a cross-check and do not silently change the target case.
+Compustat inputs are screened by the publication date available at the release cutoff.
+The report stores the source, period range, growth anchor, multiples, scenario values,
+method weights, and any material cross-check difference. A complete FCFF bridge may
+be used as a separately disclosed cross-check. Financial institutions keep the
+residual-income method. The deterministic rating uses the composite base value: Buy
+at or above 15% implied upside, Sell at or below 15% implied downside, and Hold
+between those values. A 30% difference from a historical or peer cross-check,
+including a market premium to the issuer's own historical multiple, requires review
+and reduces conviction but does not silently replace a supported directional rating.
+The desk does not claim that these methods validate investment performance.
+
+## Final stabilization notes
+
+For a ticker-only run, the desk first validates the SEC issuer identity. It uses
+the current SEC ticker record when that issuer has a usable annual filing history.
+If it does not, the desk checks the SEC full-text index for one exact historical
+ticker match and validates that candidate's annual filing history. It refuses an
+ambiguous match. The desk also resumes temporary provider failures from validated
+saved evidence. A resumed run is distinct from a fresh run, and a replay only
+rebuilds output from already saved evidence; neither is presented as a new live
+research result.
+
 ## Required public-work disclosure before submission
 
 All three team members have reviewed and agreed with this disclosure. It remains in the public

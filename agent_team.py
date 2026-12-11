@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TypedDict
@@ -40,6 +41,73 @@ class TeamState(TypedDict, total=False):
 def save_node(run_dir: Path, name: str, payload: dict[str, Any]) -> None:
     (run_dir / "nodes").mkdir(exist_ok=True)
     (run_dir / "nodes" / f"{name}.json").write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+
+
+def record_failure(run_dir: Path, stage: str, error: Exception) -> dict[str, Any]:
+    """Persist diagnostics locally while keeping the website error safe to show."""
+    details = {
+        "stage": stage,
+        "error_type": type(error).__name__,
+        "message": str(error),
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+    }
+    if isinstance(error, desk.ModelServiceError):
+        details["attempts"] = error.attempts
+        public = f"The AI provider was temporarily unavailable during {stage.replace('_', ' ')}."
+    else:
+        public = f"Research stopped during {stage.replace('_', ' ')}."
+    details["public_message"] = public + " Saved evidence and completed stages are available for a safe resume."
+    (run_dir / "nodes").mkdir(exist_ok=True)
+    (run_dir / "failure.json").write_text(json.dumps(details, indent=2), encoding="utf-8")
+    with (run_dir / "diagnostics.log").open("a", encoding="utf-8") as log:
+        log.write(f"\n[{details['timestamp_utc']}] {stage}: {type(error).__name__}: {error}\n")
+        log.write(traceback.format_exc())
+    return details
+
+
+def saved_evidence_for_resume(run_dir: Path) -> dict[str, Any]:
+    """Reject incomplete or parent-8-K evidence before any saved output is reused."""
+    path = run_dir / "evidence.json"
+    if not path.is_file():
+        raise SystemExit("Resume refused: saved evidence.json is missing.")
+    try:
+        evidence = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise SystemExit("Resume refused: saved evidence.json is not valid JSON.") from error
+    ticker = str(evidence.get("ticker", "")).upper()
+    if not re.fullmatch(r"[A-Z]{1,6}", ticker):
+        raise SystemExit("Resume refused: saved evidence has no valid ticker.")
+    release = evidence.get("sources", {}).get("earnings_release", {})
+    url = release.get("url", "") if isinstance(release, dict) else ""
+    text_path = run_dir / "filings" / "earnings_release.txt"
+    if not isinstance(url, str) or "/Archives/edgar/data/" not in url or not text_path.is_file():
+        raise SystemExit("Resume refused: saved Exhibit 99.1 source is incomplete.")
+    text = text_path.read_text(encoding="utf-8", errors="replace")
+    if not desk.is_exhibit_99_1_document(text):
+        raise SystemExit("Resume refused: saved earnings-release evidence is not an Exhibit 99.1 document. Start a fresh run.")
+    if not isinstance(evidence.get("price"), dict) or evidence["price"].get("value") is None:
+        raise SystemExit("Resume refused: saved market-price evidence is incomplete.")
+    return evidence
+
+
+def reusable_node(run_dir: Path, name: str, evidence: dict[str, Any]) -> str | None:
+    """Return a validated completed role output, otherwise require that role again."""
+    path = run_dir / "nodes" / f"{name}.json"
+    if not path.is_file():
+        return None
+    try:
+        node = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None
+    output = node.get("output")
+    if not isinstance(output, str) or len(output.strip()) < 40:
+        return None
+    context = node.get("input", {}).get("context", {})
+    if name in {"research_analyst", "financial_analyst"}:
+        saved_sources = context.get("evidence", {}).get("sources") if isinstance(context, dict) else None
+        if saved_sources != evidence.get("sources"):
+            return None
+    return output
 
 
 def role_text(name: str) -> str:
@@ -109,7 +177,11 @@ def call_node(name: str, output_key: str, task: str, context_keys: list[str], ex
             context["earnings_release_first_paragraph"] = state["evidence"].get("earnings_release_first_paragraph", "")
         payload = {"task": task, "context": context, "expected_output": expected}
         client = desk.gemini_client()
-        output = desk.model_call(client, name.replace("_", " ").title(), task, context, expected, role_text(name))
+        try:
+            output = desk.model_call(client, name.replace("_", " ").title(), task, context, expected, role_text(name))
+        except Exception as error:
+            record_failure(run_dir, name, error)
+            raise
         if name in {"research_analyst", "financial_analyst", "investment_advisor"}:
             output = ensure_substantive_insight(output, name, state["evidence"])
         if output_key == "report":
@@ -148,7 +220,7 @@ def node_manager(state: TeamState) -> dict[str, Any]:
     result = call_node(
         "strategy_manager", "report",
         "Compile exactly these five sections: " + "; ".join(SECTION_NAMES) +
-        ". Preserve one distinct 'Insight:' line from each analyst role. Test each Insight against the supplied first earnings-release paragraph: omit it if it merely repeats that paragraph. In Investment Recommendation, begin with **Recommendation: Buy, Hold, Sell, or Insufficient Evidence** and then state an evidence-supported rationale. Use Insufficient Evidence when the record cannot support a directional rating. State a measurable valuation trigger only when the evidence supports one.",
+        ". Preserve one distinct 'Insight:' line from each analyst role. Test each Insight against the supplied first earnings-release paragraph: omit it if it merely repeats that paragraph. Do not express cash flow as a percentage of negative net income; state that this conversion is not meaningful. In Investment Recommendation, begin with **Recommendation: Buy, Hold, Sell, or Insufficient Evidence** and then state an evidence-supported rationale. Use Insufficient Evidence when the record cannot support a directional rating. State a measurable valuation trigger only when the evidence supports one.",
         ["research", "financial", "advisor"], "A five-part report.",
     )(state)
     missing = manager_requirements_missing(result["report"])
@@ -311,14 +383,18 @@ def node_verifier(state: TeamState) -> dict[str, Any]:
             excerpt = text
         filing_texts[path.name] = excerpt
     client = desk.gemini_client()
-    semantic_check = desk.model_call(
-        client, "Verifier",
-        "Check cited factual claims only. Do not assess the Investment Recommendation thesis. "
-        "Treat a number as Correct when it agrees after ordinary display rounding (for example, 10.1% versus 10.128%, or 3.85% versus 3.8545%). "
-        "A price claim is supported when it matches saved_facts.price value and date, and its source is saved_facts.price source; a price is not expected to appear in an SEC filing. "
-        "Do not invent a different number or source; quote the supplied source when marking Wrong or Unsupported.",
-        {"compiled_report": report, "saved_facts": evidence, "saved_filing_texts": filing_texts},
-        "A Markdown table that marks every sourced numeric claim Correct, Wrong, or Unsupported, with a correction and source for each Wrong or Unsupported claim.", role_text("verifier"))
+    try:
+        semantic_check = desk.model_call(
+            client, "Verifier",
+            "Check cited factual claims only. Do not assess the Investment Recommendation thesis. "
+            "Treat a number as Correct when it agrees after ordinary display rounding (for example, 10.1% versus 10.128%, or 3.85% versus 3.8545%). "
+            "A price claim is supported when it matches saved_facts.price value and date, and its source is saved_facts.price source; a price is not expected to appear in an SEC filing. "
+            "Do not invent a different number or source; quote the supplied source when marking Wrong or Unsupported.",
+            {"compiled_report": report, "saved_facts": evidence, "saved_filing_texts": filing_texts},
+            "A Markdown table that marks every sourced numeric claim Correct, Wrong, or Unsupported, with a correction and source for each Wrong or Unsupported claim.", role_text("verifier"))
+    except Exception as error:
+        record_failure(run_dir, "verifier", error)
+        raise
     rows = "\n".join(f"| {m['claim']} | {m['mark']} | {m['correction'] or '—'} |" for m in marks)
     first, *rest = report.splitlines()
     verified = "\n".join([first, "", "## Code verifier marks", "| Claim | Mark | Correction and source |", "|---|---|---|", rows, "", "## Model semantic marks", semantic_check, "", *rest])
@@ -349,6 +425,123 @@ def build_graph():
     return graph.compile()
 
 
+def resume_workflow(run_dir: Path) -> Path:
+    """Continue only the missing agent stages from validated saved evidence."""
+    evidence = saved_evidence_for_resume(run_dir)
+    ticker = evidence["ticker"].upper()
+    state: TeamState = {"run_dir": str(run_dir), "ticker": ticker, "evidence": evidence}
+    print(f"Resume validated evidence for {ticker}.", flush=True)
+
+    for name, key, task, context_keys, expected in (
+        ("research_analyst", "research", "Write the research section from supplied filing evidence.", [], "A sourced Markdown research section."),
+        ("financial_analyst", "financial", "Analyze supplied facts and code ratios only.", [], "A sourced Markdown financial section."),
+    ):
+        cached = reusable_node(run_dir, name, evidence)
+        if cached is not None:
+            print(f"Resume: reusing validated {name.replace('_', ' ')} output.", flush=True)
+            state[key] = cached
+        else:
+            state.update(call_node(name, key, task, context_keys, expected)(state))
+
+    cached_advisor = reusable_node(run_dir, "investment_advisor", evidence)
+    if cached_advisor is not None:
+        advisor_node = json.loads((run_dir / "nodes" / "investment_advisor.json").read_text(encoding="utf-8"))
+        context = advisor_node.get("input", {}).get("context", {})
+        if context.get("research") == state["research"] and context.get("financial") == state["financial"]:
+            print("Resume: reusing validated investment advisor output.", flush=True)
+            state["advisor"] = cached_advisor
+    if "advisor" not in state:
+        state.update(call_node("investment_advisor", "advisor", "Write the thesis using the two analyst outputs only.", ["research", "financial"], "A Markdown investment view.")(state))
+
+    report_path = run_dir / "report.md"
+    if report_path.is_file() and reusable_node(run_dir, "strategy_manager", evidence) is not None:
+        state["report"] = report_path.read_text(encoding="utf-8")
+        print("Resume: reusing saved manager report; re-running verification.", flush=True)
+    else:
+        state.update(node_manager(state))
+        if state.get("retry_role"):
+            retry_role = state["retry_role"]
+            output_key = {"research_analyst": "research", "financial_analyst": "financial", "investment_advisor": "advisor"}[retry_role]
+            state.update(retry_task(retry_role, output_key)(state))
+            state.update(call_node(
+                "strategy_manager", "report", "Compile exactly these five sections: " + "; ".join(SECTION_NAMES) +
+                ". This is the one allowed repair pass. Preserve three distinct Insight: lines, each tested against the supplied first earnings-release paragraph, and state a measurable valuation trigger in the recommendation. Do not request another retry.",
+                ["research", "financial", "advisor"], "A complete five-part report.", save_name="strategy_manager_retry")(state))
+        state.update(node_peer_comparison(state))
+        state.update(node_report_policy(state))
+        report_path.write_text(state["report"], encoding="utf-8")
+
+    # A resume always re-runs the semantic verifier.  It never treats a saved
+    # partial report as verified merely because upstream node files exist.
+    state.update(node_verifier(state))
+    report_path.write_text(state["report"], encoding="utf-8")
+    (run_dir / "failure.json").unlink(missing_ok=True)
+    print(run_dir / "verified_report.md")
+    return run_dir / "verified_report.md"
+
+
+def repair_report_for_external_hook(run_dir: Path, hook_error: str) -> Path:
+    """Regenerate a rejected manager report from saved evidence once.
+
+    The final-report hook is intentionally stricter than the semantic model
+    verifier.  A failed hook must therefore lead to a bounded, source-limited
+    repair, not to a weaker hook or to an edited numeric claim.  This function
+    is used only after the normal report has already been generated.
+    """
+    evidence = saved_evidence_for_resume(run_dir)
+    report_path = run_dir / "report.md"
+    if not report_path.is_file():
+        raise RuntimeError("Final-report repair requires the saved manager report.")
+    original = report_path.read_text(encoding="utf-8")
+    allowed = {
+        "sources": evidence.get("sources", {}),
+        "annual_numbers": evidence.get("annual_numbers", {}),
+        "ratios_calculated_in_code": evidence.get("ratios_calculated_in_code", {}),
+        "price": evidence.get("price", {}),
+        "earnings_release_excerpt": str(evidence.get("earnings_release_excerpt", ""))[:6_000],
+        "business_and_mda_excerpt": str(evidence.get("business_and_mda_excerpt", ""))[:3_000],
+    }
+    task = (
+        "Regenerate the complete five-section manager report after a strict numeric-evidence hook rejected it. "
+        "Use only the supplied saved evidence. Do not retain a number merely because it appears in the prior report. "
+        "For a derived amount, either show its explicit arithmetic using supported inputs or omit the derived total. "
+        "Do not change the deterministic valuation decision; do not invent facts, guidance, peer data, or a rating. "
+        "Return exactly these five sections: " + "; ".join(SECTION_NAMES) + "."
+    )
+    context = {
+        "strict_hook_failure": hook_error,
+        "prior_manager_report": original,
+        "verified_evidence": allowed,
+    }
+    try:
+        repaired = desk.model_call(
+            desk.gemini_client(), "Strategy Manager Hook Repair", task, context,
+            "A complete five-section Markdown report containing only supported claims.", role_text("strategy_manager"),
+        )
+    except Exception as error:
+        record_failure(run_dir, "final_report_hook_repair", error)
+        raise
+    missing = manager_requirements_missing(repaired)
+    if missing:
+        raise RuntimeError("Final-report repair omitted required content: " + ", ".join(missing))
+    sources = evidence["sources"]
+    repaired = (
+        f"{evidence['ticker'].upper()} — filings: {sources['latest_10k'].get('form', '10-K')} {sources['latest_10k']['accession']}; "
+        f"10-Q {sources['latest_10q']['accession']}; earnings release 8-K {sources['earnings_release']['accession']}\n\n"
+        + repaired
+    )
+    repaired = peer_operating_margin_comparison(repaired, evidence)
+    repaired = enforce_recommendation_policy(repaired, evidence)
+    verified = node_verifier({"run_dir": str(run_dir), "report": repaired, "evidence": evidence})["verified_report"]
+    report_path.write_text(repaired, encoding="utf-8")
+    (run_dir / "verified_report.md").write_text(verified, encoding="utf-8")
+    save_node(run_dir, "strategy_manager_hook_repair", {
+        "input": {"hook_error": hook_error, "task": task},
+        "output": repaired,
+    })
+    return report_path
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("ticker", nargs="?")
@@ -360,10 +553,21 @@ def main() -> None:
     parser.add_argument("--company-name")
     parser.add_argument("--earnings-release-url")
     parser.add_argument("--sec-acceptance-time")
+    parser.add_argument("--resume", type=Path, metavar="RUN", help="Resume a validated saved run without repeating SEC collection.")
     parser.add_argument("--verify-only", type=Path)
     parser.add_argument("--seed-eps-error", type=Path, metavar="RUN", help="Copy RUN, raise diluted EPS by $1, then verify the copy.")
     parser.add_argument("--invented-growth-error", type=Path, metavar="RUN", help="Copy RUN, add a growth claim four points too high, then verify the copy.")
     args = parser.parse_args()
+    if args.resume:
+        try:
+            resume_workflow(args.resume.resolve())
+        except Exception as error:
+            run_dir = args.resume.resolve()
+            if run_dir.is_dir():
+                record_failure(run_dir, "resume", error)
+            print(f"RESEARCH_FAILED: {str(error)}", flush=True)
+            raise SystemExit(1) from None
+        return
     if args.verify_only:
         folder = args.verify_only
         report = (folder / "report.md").read_text(encoding="utf-8")
@@ -433,9 +637,17 @@ def main() -> None:
         raise RuntimeError("The evidence steps did not create exactly one run folder.")
     run_dir = created[0]
     evidence = json.loads((run_dir / "evidence.json").read_text(encoding="utf-8"))
-    result = build_graph().invoke({"run_dir": str(run_dir), "ticker": args.ticker.upper(), "evidence": evidence})
-    (run_dir / "report.md").write_text(result["report"], encoding="utf-8")
-    print(run_dir / "verified_report.md")
+    try:
+        result = build_graph().invoke({"run_dir": str(run_dir), "ticker": args.ticker.upper(), "evidence": evidence})
+        (run_dir / "report.md").write_text(result["report"], encoding="utf-8")
+        print(run_dir / "verified_report.md")
+    except Exception as error:
+        # Individual model nodes have already logged the stage.  This catch
+        # prevents a raw Python traceback from reaching the live website.
+        if not (run_dir / "failure.json").exists():
+            record_failure(run_dir, "agent_team", error)
+        print(f"RESEARCH_FAILED: {str(error)}", flush=True)
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":

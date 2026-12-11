@@ -20,6 +20,11 @@ def annual(value: float, tag: str) -> dict:
 
 
 class PresentationAndWorksheetTests(unittest.TestCase):
+
+    def test_fractional_weighted_average_shares_are_rendered_and_verified_exactly(self) -> None:
+        """A valid XBRL share count must not be rounded into a hook failure."""
+        import worksheet
+        self.assertEqual(worksheet.shares_text(716.4), "716.4 shares")
     def test_metrics_use_verified_current_evidence_schema(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             run = Path(folder) / "ko-test"
@@ -93,6 +98,20 @@ class PresentationAndWorksheetTests(unittest.TestCase):
             (run / "evidence.json").write_text(json.dumps({"ticker": "TEST", "ratios_calculated_in_code": {}}), encoding="utf-8")
             markup = lab05_page.overview(run, None)
         self.assertIn("Free cash flow is unavailable because aligned annual cash from operations and capital expenditures are required.", markup)
+
+    def test_worksheet_hook_accepts_a_negative_computed_owner_cash_flow(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            (run / "evidence.json").write_text(json.dumps({
+                "worksheet_calculations": {"owner_cash_flow": -12.5},
+            }), encoding="utf-8")
+            output = run / "worksheet.md"
+            output.write_text(
+                "owner cash flow: -$12.50 = $10.00 + $5.00 - $27.50; "
+                "[computed: after_tax_operating_income + annual_numbers.depreciation_and_amortization - annual_numbers.capital_expenditures]\n",
+                encoding="utf-8",
+            )
+            worksheet_hook.verify(output)
 
     def test_report_recommendation_reads_existing_rating_and_rationale(self) -> None:
         report = """# Investment Recommendation

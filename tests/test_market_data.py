@@ -100,6 +100,20 @@ class MarketDataTests(unittest.TestCase):
         files = [{"name": "ko-20261027.htm"}, {"name": "a2026q3earningsreleaseex-9.htm"}]
         self.assertEqual(desk.exhibit_99_1_filename(markup, files), "a2026q3earningsreleaseex-9.htm")
 
+    def test_exhibit_table_accepts_toll_brothers_style_number_and_unrelated_filename(self) -> None:
+        markup = '<div>99.1* </div><a href="tol-10312026x8kexh991.htm">Press release</a>'
+        files = [{"name": "tol-20261207.htm"}, {"name": "tol-10312026x8kexh991.htm"}]
+        self.assertEqual(desk.exhibit_99_1_filename(markup, files), "tol-10312026x8kexh991.htm")
+
+    def test_exhibit_table_accepts_snowflake_style_number_and_unrelated_filename(self) -> None:
+        markup = '<td><a href="fy2027q3earnings.htm">99.1</a></td><td>Press release</td>'
+        files = [{"name": "snow-20261202.htm"}, {"name": "fy2027q3earnings.htm"}]
+        self.assertEqual(desk.exhibit_99_1_filename(markup, files), "fy2027q3earnings.htm")
+
+    def test_parent_8k_text_is_not_accepted_as_an_exhibit(self) -> None:
+        self.assertFalse(desk.is_exhibit_99_1_document("FORM 8-K Item 2.02. A copy is attached as Exhibit 99.1."))
+        self.assertTrue(desk.is_exhibit_99_1_document("EXHIBIT 99.1 FOR IMMEDIATE RELEASE"))
+
     def test_sec_item_metadata_beats_an_old_text_only_8k(self) -> None:
         latest = {"form": "8-K", "items": "2.02,9.01", "accessionNumber": "0000000000-26-000001", "primaryDocument": "latest.htm"}
         old = {"form": "8-K", "items": "", "accessionNumber": "0000000000-23-000001", "primaryDocument": "old.htm"}
@@ -108,7 +122,7 @@ class MarketDataTests(unittest.TestCase):
             if url.endswith("latest.htm"):
                 return '<a href="latest-ex99.htm">Exhibit 99.1</a>'
             if url.endswith("latest-ex99.htm"):
-                return "Latest earnings release"
+                return "EXHIBIT 99.1 Latest earnings release"
             return "Item 2.02 Results of Operations old release"
 
         with patch.object(desk, "get_text", side_effect=text), patch.object(
@@ -116,7 +130,7 @@ class MarketDataTests(unittest.TestCase):
         ):
             filing, release_text, url = desk.earnings_release(object(), "0000000001", [latest, old])
         self.assertEqual(filing["accessionNumber"], latest["accessionNumber"])
-        self.assertEqual(release_text, "Latest earnings release")
+        self.assertEqual(release_text, "EXHIBIT 99.1 Latest earnings release")
         self.assertTrue(url.endswith("latest-ex99.htm"))
 
 

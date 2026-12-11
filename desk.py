@@ -12,17 +12,21 @@ import argparse
 import html
 import json
 import os
+import random
 import re
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import requests
 from google import genai
+import public_market_inputs
+import company_valuation_service
 
 
 ROOT = Path(__file__).parent
@@ -30,10 +34,92 @@ sys.path.insert(0, str(ROOT / "skills" / "spinoff-worksheet"))
 import market_data  # noqa: E402
 import peer_selection  # noqa: E402
 RUNS = ROOT / "runs"
+WRDS_MARKET_SCRIPT = ROOT / "wrds_market.py"
 SEC_DATA = "https://data.sec.gov"
 SEC_ARCHIVES = "https://www.sec.gov/Archives/edgar/data"
+SEC_EFTS = "https://efts.sec.gov/LATEST/search-index"
 GEMINI_TIMEOUT_MS = 45_000
+# Gemini 3.5 Flash is visible to this project, but it is deliberately not
+# enabled by default.  Models.list does not disclose whether a project is on a
+# free or paid quota.  Enable it only after the team confirms that question in
+# AI Studio; no code path here enables billing.
 GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest")
+OPTIONAL_GEMINI_FALLBACK = "gemini-3.5-flash"
+GEMINI_RETRY_DELAYS = (0.0, 2.0, 6.0)
+
+
+class ModelServiceError(RuntimeError):
+    """A sanitized, structured failure for a model role."""
+
+    def __init__(self, role: str, attempts: list[dict[str, str]], cause: Exception):
+        self.role = role
+        self.attempts = attempts
+        self.cause_type = type(cause).__name__
+        self.cause_text = str(cause)
+        super().__init__(f"AI service was unavailable while {role} was running.")
+
+
+class MarketDataServiceError(RuntimeError):
+    """An authorized market-data source could not provide a safe point-in-time value."""
+
+
+def wrds_python() -> Path | None:
+    """Find the local, isolated Python environment that contains the WRDS client.
+
+    The desk venv remains independent because current ``wrds`` releases require
+    an older pandas range than the application uses.  The separate environment
+    and its local credentials are outside this repository.
+    """
+    configured = os.environ.get("FIN67110_WRDS_PYTHON")
+    choices = [Path(configured).expanduser()] if configured else []
+    choices.append(Path.home() / ".fin67110-wrds-venv" / "bin" / "python")
+    return next((item for item in choices if item.is_file() and os.access(item, os.X_OK)), None)
+
+
+def automatic_wrds_market_data(ticker: str, release_timestamp: datetime, *, beta_only: bool = False,
+                               relative_peers: list[str] | None = None) -> dict[str, Any]:
+    """Ask the isolated CRSP helper for derived data only, never raw rows."""
+    executable = wrds_python()
+    if executable is None:
+        raise MarketDataServiceError("WRDS is not installed for this desk. Configure FIN67110_WRDS_PYTHON or the local WRDS environment.")
+    command = [str(executable), str(WRDS_MARKET_SCRIPT), ticker.upper(), "--release-timestamp", release_timestamp.isoformat()]
+    if beta_only:
+        command.append("--beta-only")
+    # Always request the target's own point-in-time historical multiples.
+    # Reviewed peers add a cross-check when available, but their absence must
+    # not erase operating-company valuation coverage.
+    command.append("--include-relative-multiples")
+    if relative_peers:
+        command.extend(["--relative-peers", ",".join(relative_peers)])
+    try:
+        result = subprocess.run(command, cwd=ROOT, check=False, capture_output=True, text=True, timeout=90)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise MarketDataServiceError("WRDS market retrieval did not complete. Try again or supply an authorized market-data source.") from error
+    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    try:
+        payload = json.loads(lines[-1]) if lines else {}
+    except json.JSONDecodeError as error:
+        raise MarketDataServiceError("WRDS returned an unreadable market-data response.") from error
+    if result.returncode or payload.get("error"):
+        raise MarketDataServiceError(str(payload.get("error") or "WRDS market retrieval failed."))
+    close, liquidity, beta = payload.get("close"), payload.get("liquidity"), payload.get("beta")
+    required = (beta,) if beta_only else (close, liquidity, beta)
+    if not all(isinstance(item, dict) for item in required):
+        raise MarketDataServiceError("WRDS returned incomplete derived market data.")
+    return payload
+
+
+def configured_gemini_models() -> tuple[str, ...]:
+    """Return only models that the team has explicitly authorized for this desk."""
+    models = list(GEMINI_MODELS)
+    if os.environ.get("GEMINI_ENABLE_35_FLASH_FALLBACK") == "1":
+        models.append(OPTIONAL_GEMINI_FALLBACK)
+    return tuple(dict.fromkeys(models))
+
+
+def transient_model_error(error: Exception) -> bool:
+    text = str(error).lower()
+    return any(marker in text for marker in ("503", "unavailable", "overload", "high demand", "429", "timeout", "timed out", "deadline exceeded"))
 
 
 def load_env() -> None:
@@ -59,6 +145,11 @@ def sec_session() -> requests.Session:
 
 def gemini_client() -> genai.Client:
     """Create a bounded client so a provider issue cannot hold the desk UI forever."""
+    # A resumed workflow can start at an agent node in a new process. Load the
+    # ignored local configuration only when a real client is required. Tests
+    # that replace this factory do not need credentials.
+    if not os.environ.get("API_KEY"):
+        load_env()
     return genai.Client(api_key=os.environ["API_KEY"], http_options={"timeout": GEMINI_TIMEOUT_MS})
 
 
@@ -89,17 +180,97 @@ def first_substantive_paragraph(text: str) -> str:
     return next((paragraph for paragraph in paragraphs if len(paragraph) >= 120), paragraphs[0] if paragraphs else "")
 
 
+def _has_annual_baseline(session: requests.Session, cik: str) -> bool:
+    """Confirm that an SEC issuer record can support a desk baseline.
+
+    The current ticker file is useful but not a complete historical identity
+    source.  A listed symbol may move to a successor issuer while a prior SEC
+    registrant still owns the filing history needed for a point-in-time run.
+    """
+    try:
+        submissions = get_json(session, f"{SEC_DATA}/submissions/CIK{cik}.json")
+        forms = {str(item.get("form", "")) for item in recent_filings(submissions)}
+        if forms.intersection({"10-K", "10", "10-12B", "10-12B/A"}):
+            return True
+        return any(str(item.get("form", "")) in {"10-K", "10", "10-12B", "10-12B/A"}
+                   for item in archived_filings(session, submissions))
+    except (requests.RequestException, KeyError, TypeError, ValueError):
+        return False
+
+
+def historical_ticker_candidates(session: requests.Session, ticker: str) -> list[tuple[str, str]]:
+    """Return exact historical ticker matches from the SEC full-text index.
+
+    The SEC index display name records the issuer and ticker as filed.  Match
+    the parenthesized symbol exactly, then require a usable SEC annual-filing
+    history before accepting the candidate.  This avoids a company-specific
+    override while handling legitimate ticker succession.
+    """
+    try:
+        response = session.get(SEC_EFTS, params={"q": ticker.upper(), "forms": "10-K", "dateRange": "all"}, timeout=30)
+        response.raise_for_status()
+        hits = response.json().get("hits", {}).get("hits", [])
+    except (requests.RequestException, ValueError, AttributeError):
+        return []
+    output: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    exact = re.compile(rf"\({re.escape(ticker.upper())}\)", re.I)
+    for hit in hits:
+        source = hit.get("_source", {}) if isinstance(hit, dict) else {}
+        names = source.get("display_names", []) if isinstance(source, dict) else []
+        ciks = source.get("ciks", []) if isinstance(source, dict) else []
+        matched_name = next((str(name) for name in names if exact.search(str(name))), None)
+        if not matched_name:
+            continue
+        for raw_cik in ciks:
+            cik = str(raw_cik).zfill(10)
+            if cik in seen or not _has_annual_baseline(session, cik):
+                continue
+            seen.add(cik)
+            # SEC's own display name is retained for the identity audit trail.
+            output.append((cik, matched_name))
+    return output
+
+
 def resolve_ticker(session: requests.Session, ticker: str) -> tuple[str, str]:
     records = get_json(session, "https://www.sec.gov/files/company_tickers.json")
     for record in records.values():
         if record["ticker"].upper() == ticker.upper():
-            return str(record["cik_str"]).zfill(10), record["title"]
+            cik = str(record["cik_str"]).zfill(10)
+            if _has_annual_baseline(session, cik):
+                return cik, record["title"]
+            historical = historical_ticker_candidates(session, ticker)
+            if len(historical) == 1:
+                return historical[0]
+            if not historical:
+                raise SystemExit(f"SEC found ticker {ticker.upper()}, but its current issuer record has no usable annual filing history.")
+            raise SystemExit(f"SEC found more than one historical issuer for {ticker.upper()}; choose an issuer explicitly rather than risking a wrong-company run.")
     raise SystemExit(f"SEC did not find ticker {ticker.upper()}.")
 
 
 def recent_filings(submissions: dict[str, Any]) -> list[dict[str, str]]:
     recent = submissions["filings"]["recent"]
     return [dict(zip(recent.keys(), values)) for values in zip(*recent.values())]
+
+
+def archived_filings(session: requests.Session, submissions: dict[str, Any]) -> list[dict[str, str]]:
+    """Read SEC's listed historical submission shards only when needed.
+
+    The SEC's `recent` list can age a large issuer's last 10-K out of the
+    current page.  These are the SEC-provided continuation files, not a broad
+    archive crawl, and preserve the same filing-date cutoff downstream.
+    """
+    output: list[dict[str, str]] = []
+    for item in submissions.get("filings", {}).get("files", []):
+        name = item.get("name") if isinstance(item, dict) else None
+        if not isinstance(name, str) or not re.fullmatch(r"CIK\d{10}-.+\.json", name):
+            continue
+        try:
+            shard = get_json(session, f"{SEC_DATA}/submissions/{name}")
+            output.extend(recent_filings({"filings": {"recent": shard}}))
+        except (requests.RequestException, KeyError, TypeError, ValueError):
+            continue
+    return output
 
 
 def accession_url(cik: str, filing: dict[str, str]) -> str:
@@ -135,14 +306,40 @@ def filing_directory(cik: str, filing: dict[str, str]) -> str:
 
 
 def exhibit_99_1_filename(primary_markup: str, files: list[dict[str, str]]) -> str | None:
-    """Find the actual Exhibit 99.1 link before relying on a vendor filename."""
-    link = re.search(r'<a\b[^>]*\bhref=["\']([^"\']+)["\'][^>]*>\s*(?:<[^>]+>\s*)*Exhibit\s*99[._ -]?1\b', primary_markup, re.I)
+    """Find the Exhibit 99.1 link from the filing's exhibit table.
+
+    EDGAR issuers use arbitrary exhibit filenames.  The exhibit number is
+    sometimes the link text, and sometimes it is a preceding cell or DIV, so
+    do not infer the exhibit from a filename or from a parent 8-K reference.
+    """
+    link = re.search(r'<a\b[^>]*\bhref=["\']([^"\']+)["\'][^>]*>\s*(?:<[^>]+>\s*)*(?:Exhibit\s*)?99[._ -]?1\b', primary_markup, re.I)
     if link:
         candidate = link.group(1).split("?")[0]
         if re.fullmatch(r"[A-Za-z0-9_.-]+\.(?:htm|html)", candidate):
             return candidate
+    file_names = {item.get("name", "") for item in files}
+    # In Inline XBRL the number commonly sits immediately before a separate
+    # anchor element, for example `99.1* <a href="issuer-q4.htm">...`.
+    # Look only at the local display text before each link.  This avoids taking
+    # a general Item 2.02 sentence that merely mentions Exhibit 99.1.
+    for match in re.finditer(r'<a\b[^>]*\bhref=["\']([^"\']+)["\']', primary_markup, re.I):
+        candidate = match.group(1).split("?")[0]
+        if candidate not in file_names or not re.fullmatch(r"[A-Za-z0-9_.-]+\.(?:htm|html)", candidate):
+            continue
+        nearby = plain_text(primary_markup[max(0, match.start() - 800):match.start()]).replace("\n", " ").strip()
+        if re.search(r"(?:exhibit\s*)?99\.1\s*\*?\s*$", nearby, re.I):
+            return candidate
     names = [item.get("name", "") for item in files]
     return next((name for name in names if re.search(r"(?:ex|exhibit)[_-]?99[._-]?1.*\.htm$", name, re.I)), None)
+
+
+def is_exhibit_99_1_document(text: str) -> bool:
+    """Require an Exhibit 99.1 identifier near the start of its own document."""
+    opening = " ".join(text.split()[:220]).lstrip()
+    # A parent 8-K commonly says that an exhibit is attached.  Its document
+    # body begins with FORM 8-K, whereas the exhibit document begins with its
+    # own EX-99.1 / EXHIBIT 99.1 identifier.
+    return bool(re.match(r"(?:EXHIBIT\s*99\.1|EX-99\.1)\b", opening, re.I))
 
 
 def earnings_release(session: requests.Session, cik: str, filings: list[dict[str, str]]) -> tuple[dict[str, str], str, str]:
@@ -167,9 +364,15 @@ def earnings_release(session: requests.Session, cik: str, filings: list[dict[str
             exhibit = exhibit_99_1_filename(primary_markup, files)
             if exhibit:
                 url = f"{filing_directory(cik, filing)}/{exhibit}"
-                return filing, plain_text(get_text(session, url)), url
-            return filing, text, accession_url(cik, filing)
-    raise SystemExit("No Item 2.02 earnings-release 8-K was found in the recent SEC filings.")
+                exhibit_text = plain_text(get_text(session, url))
+                if is_exhibit_99_1_document(exhibit_text):
+                    return filing, exhibit_text, url
+            # Some issuers file a later Item 2.02 8-K without an earnings
+            # exhibit, or label a different attachment 99.1.  Do not accept a
+            # parent 8-K or a mislabeled document. Continue to the next dated
+            # Item 2.02 filing so a valid earlier Exhibit 99.1 can be used.
+            continue
+    raise SystemExit("No Item 2.02 earnings-release 8-K with a verified Exhibit 99.1 was found in the SEC filing history.")
 
 
 def earnings_release_time(filing: dict[str, str], release_text: str) -> tuple[datetime, str, bool]:
@@ -197,6 +400,7 @@ def earnings_release_time(filing: dict[str, str], release_text: str) -> tuple[da
 
 ANNUAL_TAGS: dict[str, tuple[str, ...]] = {
     "revenue": ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet"),
+    "gross_profit": ("GrossProfit",),
     "operating_income": ("OperatingIncomeLoss",),
     # These two facts support a disclosed effective-tax-rate calculation for
     # after-tax operating income.  They are not substitutes for net income.
@@ -220,6 +424,7 @@ ANNUAL_TAGS: dict[str, tuple[str, ...]] = {
         "PaymentsToAcquireProductiveAssets",
     ),
     "depreciation_and_amortization": ("DepreciationDepletionAndAmortization", "DepreciationDepletionAndAmortizationPropertyPlantAndEquipment"),
+    "interest_expense": ("InterestExpenseNonoperating", "InterestExpenseDebt", "InterestAndDebtExpense"),
     "diluted_eps": ("EarningsPerShareDiluted",),
     "diluted_weighted_average_shares": ("WeightedAverageNumberOfDilutedSharesOutstanding",),
     "current_assets": ("AssetsCurrent",),
@@ -229,11 +434,64 @@ ANNUAL_TAGS: dict[str, tuple[str, ...]] = {
     "long_term_debt": ("LongTermDebtNoncurrent", "LongTermDebtAndFinanceLeaseObligationsNoncurrent"),
 }
 
+# These inputs are collected for a later, company-specific valuation layer.
+# They deliberately do not change the course worksheet's annual_numbers schema
+# or its calculations.  Flows are selected only from one fiscal-year filing;
+# balance-sheet facts are selected at that filing's fiscal year end.
+VALUATION_FLOW_TAGS: dict[str, tuple[str, ...]] = {
+    "revenue": ANNUAL_TAGS["revenue"],
+    "gross_profit": ANNUAL_TAGS["gross_profit"],
+    "operating_income": ANNUAL_TAGS["operating_income"],
+    "net_income": ANNUAL_TAGS["net_income"],
+    "cash_from_operations": ANNUAL_TAGS["cash_from_operations"],
+    "depreciation_and_amortization": ANNUAL_TAGS["depreciation_and_amortization"],
+    "interest_expense": ANNUAL_TAGS["interest_expense"],
+    "capital_expenditures": ANNUAL_TAGS["capital_expenditures"],
+}
+
+BALANCE_SHEET_TAGS: dict[str, tuple[str, ...]] = {
+    "cash_and_cash_equivalents": ("CashAndCashEquivalentsAtCarryingValue",),
+    "short_term_investments": ("ShortTermInvestments", "MarketableSecuritiesCurrent", "AvailableForSaleSecuritiesDebtSecuritiesCurrent"),
+    "accounts_receivable_current": ("AccountsReceivableNetCurrent", "AccountsNotesAndLoansReceivableNetCurrent"),
+    "inventory": ("InventoryNet", "InventoryFinishedGoodsNetOfReserves"),
+    "other_current_assets": ("OtherCurrentAssets",),
+    "accounts_payable_current": ("AccountsPayableCurrent", "AccountsPayableTradeCurrent", "AccountsPayableAndAccruedLiabilitiesCurrent"),
+    "accrued_liabilities_current": ("AccruedLiabilitiesCurrent",),
+    "current_debt": ("ShortTermBorrowings", "OtherShortTermBorrowings", "LongTermDebtCurrent", "LongTermDebtAndFinanceLeaseObligationsCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent"),
+    "long_term_debt": ("LongTermDebtNoncurrent", "LongTermDebtAndFinanceLeaseObligationsNoncurrent", "LongTermDebtAndCapitalLeaseObligations", "ConvertibleDebtNoncurrent"),
+    "noncontrolling_interests": ("NoncontrollingInterestInConsolidatedEntity", "MinorityInterest"),
+}
+
+EFFECTIVE_TAX_RATE_TAGS = ("EffectiveIncomeTaxRateContinuingOperations",)
+CURRENT_SHARES_TAGS = ("EntityCommonStockSharesOutstanding", "EntityCommonSharesOutstanding")
+
 
 def fact_units(facts: dict[str, Any], tag: str) -> list[dict[str, Any]]:
     item = facts.get("facts", {}).get("us-gaap", {}).get(tag, {})
     units = item.get("units", {})
     return [fact for series in units.values() for fact in series]
+
+
+def namespace_fact_units(facts: dict[str, Any], namespace: str, tag: str) -> list[dict[str, Any]]:
+    """Return facts from a named SEC taxonomy without silently crossing namespaces."""
+    item = facts.get("facts", {}).get(namespace, {}).get(tag, {})
+    units = item.get("units", {})
+    return [fact for series in units.values() for fact in series]
+
+
+def record_from_fact(label: str, fact: dict[str, Any], *, source_type: str = "reported") -> dict[str, Any]:
+    """Keep every saved valuation input traceable to one SEC XBRL fact."""
+    return {
+        "label": label,
+        "value": fact["val"],
+        "unit": fact.get("unit", ""),
+        "tag": fact["tag"],
+        "period_end": fact.get("end"),
+        "filed": fact.get("filed"),
+        "accession": fact.get("accn"),
+        "form": fact.get("form"),
+        "source_type": source_type,
+    }
 
 
 def pick_annual_fact(facts: dict[str, Any], tags: tuple[str, ...], as_of: str | None = None,
@@ -266,16 +524,35 @@ def number_record(facts: dict[str, Any], label: str, tags: tuple[str, ...], as_o
     fact = pick_annual_fact(facts, tags, as_of=as_of, period_end=period_end)
     if not fact:
         return None
-    return {
-        "label": label,
-        "value": fact["val"],
-        "unit": fact.get("unit", ""),
-        "tag": fact["tag"],
-        "period_end": fact.get("end"),
-        "filed": fact.get("filed"),
-        "accession": fact.get("accn"),
-        "form": fact.get("form"),
-    }
+    return record_from_fact(label, fact)
+
+
+def pick_instant_fact(facts: dict[str, Any], tags: tuple[str, ...], *, as_of: str | None = None,
+                      period_end: str | None = None, namespace: str = "us-gaap") -> dict[str, Any] | None:
+    """Pick an instant fact reported in the selected annual filing period.
+
+    Unlike an income-statement or cash-flow fact, a balance-sheet fact has no
+    start date.  It must still be from an annual SEC filing available by the
+    release cutoff and, when supplied, from the same fiscal year end.
+    """
+    candidates: list[dict[str, Any]] = []
+    for tag in tags:
+        for fact in namespace_fact_units(facts, namespace, tag):
+            if (fact.get("form") in {"10-K", "10-12B", "10-12B/A", "10"}
+                    and fact.get("fp") == "FY"
+                    and not fact.get("start")
+                    and (not as_of or fact.get("filed", "") <= as_of)
+                    and (not period_end or fact.get("end") == period_end)):
+                candidates.append({**fact, "tag": tag})
+    if not candidates:
+        return None
+    return sorted(candidates, key=lambda item: (item.get("end", ""), item.get("filed", "")), reverse=True)[0]
+
+
+def instant_record(facts: dict[str, Any], label: str, tags: tuple[str, ...], *, as_of: str | None = None,
+                   period_end: str | None = None, namespace: str = "us-gaap") -> dict[str, Any] | None:
+    fact = pick_instant_fact(facts, tags, as_of=as_of, period_end=period_end, namespace=namespace)
+    return record_from_fact(label, fact) if fact else None
 
 
 def annual_numbers(facts: dict[str, Any], as_of: str | None = None) -> dict[str, dict[str, Any]]:
@@ -341,6 +618,13 @@ def calculated_ratios(numbers: dict[str, dict[str, Any]]) -> dict[str, dict[str,
         formulas["current_ratio"] = ("current_assets / current_liabilities", divide(value["current_assets"], value["current_liabilities"]))
     if aligned("cash_from_operations", "capital_expenditures"):
         formulas["free_cash_flow"] = ("cash_from_operations - capital_expenditures", value["cash_from_operations"] - value["capital_expenditures"])
+        # This is informative only when both cash-flow facts are aligned.  It
+        # is deliberately not called a return or a conversion measure when
+        # net income is negative.
+        formulas["capital_expenditures_as_percent_of_operating_cash_flow"] = (
+            "capital_expenditures / cash_from_operations",
+            divide(value["capital_expenditures"], value["cash_from_operations"]),
+        )
     return {name: {"formula": formula, "value": ratio} for name, (formula, ratio) in formulas.items() if ratio is not None}
 
 
@@ -358,15 +642,224 @@ def release_diluted_eps(release_text: str) -> float | None:
     return max(map(float, matches)) if matches else None
 
 
+def annual_duration(fact: dict[str, Any]) -> bool:
+    """Reject Q4 and stub contexts that SEC companyfacts can label ``FY``.
+
+    Some companyfacts records use ``fp=FY`` for a fourth-quarter context.  A
+    valuation growth series must contain annual flows, not a mix of annual and
+    quarterly values.  This check is deliberately duration-based so it works
+    across issuers with non-calendar fiscal years.
+    """
+    try:
+        start = date.fromisoformat(str(fact.get("start") or ""))
+        end = date.fromisoformat(str(fact.get("end") or ""))
+    except (TypeError, ValueError):
+        return False
+    return 300 <= (end - start).days <= 400
+
+
 def annual_revenue_history(facts: dict[str, Any], as_of: str | None = None) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for tag in ANNUAL_TAGS["revenue"]:
         for fact in fact_units(facts, tag):
             if (fact.get("form") in {"10-K", "10-12B", "10-12B/A", "10"} and fact.get("fp") == "FY"
-                    and (not as_of or fact.get("filed", "") <= as_of)):
+                    and annual_duration(fact) and (not as_of or fact.get("filed", "") <= as_of)):
                 rows.append({**fact, "tag": tag})
     unique = {(row.get("end"), row.get("val")): row for row in rows}
     return sorted(unique.values(), key=lambda row: row.get("end", ""), reverse=True)[:2]
+
+
+def annual_metric_history(facts: dict[str, Any], label: str, tags: tuple[str, ...], *, as_of: str | None = None,
+                          limit: int = 3) -> list[dict[str, Any]]:
+    """Return up to three reported annual observations without mixing fiscal years."""
+    rows: list[dict[str, Any]] = []
+    for tag in tags:
+        for fact in fact_units(facts, tag):
+            if (fact.get("form") in {"10-K", "10-12B", "10-12B/A", "10"}
+                    and fact.get("fp") == "FY" and annual_duration(fact)
+                    and (not as_of or fact.get("filed", "") <= as_of)):
+                rows.append({**fact, "tag": tag})
+    # Amendments and duplicate contexts can repeat an annual observation. Keep
+    # the latest filing for each fiscal-year value, then retain the latest years.
+    unique = {(row.get("end"), row.get("val")): row for row in rows}
+    ordered = sorted(unique.values(), key=lambda row: (row.get("end", ""), row.get("filed", "")), reverse=True)
+    return [record_from_fact(label, row) for row in ordered[:limit]]
+
+
+def valuation_tax_inputs(numbers: dict[str, dict[str, Any]], facts: dict[str, Any], *, as_of: str | None = None,
+                         period_end: str | None = None) -> dict[str, Any]:
+    """Describe usable tax evidence without inventing a rate for a loss company.
+
+    Some issuers, including TOL, report a consolidated effective tax rate but
+    omit the consolidated pre-tax total from SEC companyfacts.  The reported
+    rate is still a sourceable financial input for a later NOPAT calculation.
+    It is never used here to alter the course worksheet.
+    """
+    operating = numbers.get("operating_income")
+    tax = numbers.get("income_tax_expense")
+    pre_tax = numbers.get("income_before_income_taxes")
+    result: dict[str, Any] = {
+        "operating_income": operating,
+        "income_tax_expense": tax,
+        "income_before_income_taxes": pre_tax,
+        "tax_treatment": "not_available",
+        "effective_tax_rate": None,
+        "effective_tax_rate_source": None,
+    }
+    if not operating:
+        return result
+    if float(operating["value"]) <= 0:
+        result["tax_treatment"] = "loss_making_no_normalized_tax_rate"
+        result["limitation"] = "Operating income is non-positive. A reported effective tax rate is not treated as a normal NOPAT tax rate."
+        return result
+    aligned = all((tax, pre_tax)) and len({item.get("period_end") for item in (operating, tax, pre_tax)}) == 1 and len({item.get("accession") for item in (operating, tax, pre_tax)}) == 1
+    if aligned and float(pre_tax["value"]) > 0 and 0 <= float(tax["value"]) <= float(pre_tax["value"]):
+        rate = float(tax["value"]) / float(pre_tax["value"])
+        result.update({
+            "tax_treatment": "profitable_calculated_effective_tax_rate",
+            "effective_tax_rate": rate,
+            "effective_tax_rate_source": "income_tax_expense / income_before_income_taxes",
+        })
+        return result
+    reported_rate = number_record(facts, "effective_tax_rate", EFFECTIVE_TAX_RATE_TAGS, as_of=as_of,
+                                  period_end=period_end)
+    if reported_rate and 0 <= float(reported_rate["value"]) <= 1:
+        result.update({
+            "tax_treatment": "profitable_reported_effective_tax_rate",
+            "effective_tax_rate": float(reported_rate["value"]),
+            "effective_tax_rate_source": "reported EffectiveIncomeTaxRateContinuingOperations",
+            "reported_effective_tax_rate": reported_rate,
+            "limitation": "A consolidated pre-tax income fact was not available in SEC companyfacts; the reported annual effective tax rate is retained instead.",
+        })
+        return result
+    result["tax_treatment"] = "profitable_tax_rate_not_available"
+    result["limitation"] = "No aligned calculated or reported annual effective tax rate is available."
+    return result
+
+
+def valuation_inputs(facts: dict[str, Any], numbers: dict[str, dict[str, Any]], *, as_of: str | None,
+                     release: dict[str, Any]) -> dict[str, Any]:
+    """Collect traceable, non-model valuation inputs for a later phase.
+
+    This function is evidence collection only. It does not calculate a value,
+    select a discount rate, or change the existing course worksheet.
+    """
+    period_end = numbers.get("revenue", {}).get("period_end")
+    annual_history = {
+        label: annual_metric_history(facts, label, tags, as_of=as_of)
+        for label, tags in VALUATION_FLOW_TAGS.items()
+    }
+    balance_sheet = {
+        label: instant_record(facts, label, tags, as_of=as_of, period_end=period_end)
+        for label, tags in BALANCE_SHEET_TAGS.items()
+    }
+    prior_balance_sheet = {
+        label: prior_annual_record(facts, f"prior_{label}", tags, as_of=as_of, current_period_end=period_end)
+        for label, tags in BALANCE_SHEET_TAGS.items()
+    }
+    # A current outstanding-share fact is an instant DEI fact. It is distinct
+    # from the weighted-average diluted EPS denominator retained in annual_numbers.
+    current_shares = instant_record(facts, "current_common_shares_outstanding", CURRENT_SHARES_TAGS,
+                                    as_of=as_of, namespace="dei")
+    working_capital = {
+        "definition": "Reported components only; no operating-working-capital proxy is calculated in Phase 1.",
+        "current_operating_assets": {key: balance_sheet[key] for key in (
+            "accounts_receivable_current", "inventory", "other_current_assets") if balance_sheet.get(key)},
+        "current_operating_liabilities": {key: balance_sheet[key] for key in (
+            "accounts_payable_current", "accrued_liabilities_current") if balance_sheet.get(key)},
+        "cash_excluded_from_operating_working_capital": balance_sheet.get("cash_and_cash_equivalents"),
+        "current_debt_excluded_from_operating_working_capital": balance_sheet.get("current_debt"),
+    }
+    current_interest = next(iter(annual_history.get("interest_expense", ())), None)
+    current_debt = balance_sheet.get("current_debt")
+    current_long_term_debt = balance_sheet.get("long_term_debt")
+    prior_debt = prior_balance_sheet.get("current_debt")
+    prior_long_term_debt = prior_balance_sheet.get("long_term_debt")
+    cost_of_debt: dict[str, Any] = {"value": None, "method": "not_available"}
+    if all((current_interest, current_debt, current_long_term_debt, prior_debt, prior_long_term_debt)):
+        average_debt = (float(current_debt["value"]) + float(current_long_term_debt["value"]) + float(prior_debt["value"]) + float(prior_long_term_debt["value"])) / 2
+        if average_debt > 0 and float(current_interest["value"]) >= 0:
+            cost_of_debt = {
+                "value": float(current_interest["value"]) / average_debt,
+                "as_of": current_interest.get("period_end"),
+                "method": "annual interest expense / average reported beginning and ending debt; accounting proxy, not a quoted borrowing rate",
+                "interest_expense": current_interest,
+                "current_debt": current_debt,
+                "current_long_term_debt": current_long_term_debt,
+                "prior_debt": prior_debt,
+                "prior_long_term_debt": prior_long_term_debt,
+            }
+    return {
+        "version": 1,
+        "information_cutoff": {
+            "release_filing_date": as_of,
+            "release_acceptance_timestamp": release.get("acceptanceDateTime"),
+            "precision_limit": "SEC companyfacts provides filing dates. Same-day filing-time ordering requires accession-level review before a future valuation uses it.",
+        },
+        "fiscal_period_end": period_end,
+        "annual_history": annual_history,
+        "balance_sheet": balance_sheet,
+        "prior_balance_sheet": prior_balance_sheet,
+        "working_capital": working_capital,
+        "current_common_shares_outstanding": current_shares,
+        "tax": valuation_tax_inputs(numbers, facts, as_of=as_of, period_end=period_end),
+        "pre_tax_cost_of_debt": cost_of_debt,
+    }
+
+
+def apply_filing_valuation_normalizations(inputs: dict[str, Any], facts: dict[str, Any], ten_k_text: str,
+                                          *, as_of: str | None) -> None:
+    """Add only explicit, filing-supported valuation normalizations.
+
+    A contingent acquisition payment is neither operating working capital nor a
+    recurring cash-flow item.  The adjustment is accepted only when the annual
+    filing both identifies a paid contingent-consideration liability and gives
+    its amount.  Other issuers remain unadjusted rather than receiving a
+    ticker-specific proxy.
+    """
+    period_end = inputs.get("fiscal_period_end")
+    current = instant_record(facts, "accounts_payable_current", ("AccountsPayableAndAccruedLiabilitiesCurrent",),
+                             as_of=as_of, period_end=period_end)
+    prior = prior_annual_record(facts, "prior_accounts_payable_current", ("AccountsPayableAndAccruedLiabilitiesCurrent",),
+                                as_of=as_of, current_period_end=period_end)
+    if current:
+        inputs["balance_sheet"]["accounts_payable_current"] = current
+    if prior:
+        inputs["prior_balance_sheet"]["accounts_payable_current"] = prior
+    paid = re.search(r"contingent consideration.{0,220}?total liability to\s*\$?\s*([0-9,]+)\s*million.{0,160}?paid", ten_k_text, re.I | re.S)
+    if paid and prior:
+        amount = float(paid.group(1).replace(",", "")) * 1_000_000
+        if 0 < amount < float(prior["value"]):
+            inputs["working_capital_normalization"] = {
+                "period": "prior operating working capital",
+                "liability_reduction": {
+                    "value": amount, "period_end": prior["period_end"], "form": "10-K", "accession": prior["accession"],
+                    "tag": "filing narrative contingent-consideration liability", "source": "annual filing narrative: paid contingent consideration is acquisition-related, not operating working capital",
+                },
+            }
+    # Noncontrolling interests are a real equity-bridge claim when reported.
+    # A zero is allowed only after both the selected-period standard XBRL tags
+    # and the annual-filing narrative are reviewed.  If the text mentions NCI,
+    # retain the blocker rather than guessing its amount.
+    nci_tags = BALANCE_SHEET_TAGS["noncontrolling_interests"]
+    reported_nci = pick_instant_fact(facts, nci_tags, as_of=as_of, period_end=period_end)
+    narrative_mentions_nci = bool(re.search(r"\b(?:noncontrolling|minority)\s+interests?\b", ten_k_text, re.I))
+    if reported_nci is None and not narrative_mentions_nci:
+        inputs["balance_sheet"]["noncontrolling_interests"] = {
+            "value": 0.0, "period_end": period_end, "form": "10-K",
+            "accession": inputs["annual_history"]["revenue"][0].get("accession"),
+            "tag": "bridge review",
+            "source": "selected annual XBRL facts and filing narrative: no separately reported noncontrolling-interest claim; zero is a disclosed bridge conclusion",
+        }
+    # This is not a missing-tag default.  The collector names the review and
+    # lets the valuation service use zero only after a scan finds no preferred
+    # stock or redeemable noncontrolling-interest fact in the selected filing.
+    blocking_claim_tags = ("TemporaryEquityCarryingAmount", "RedeemableNoncontrollingInterestEquityCarryingAmount", "PreferredStocksIncludingAdditionalPaidInCapital")
+    if not any(pick_instant_fact(facts, (tag,), as_of=as_of, period_end=period_end) for tag in blocking_claim_tags):
+        inputs["other_material_claims"] = {
+            "value": 0.0, "period_end": period_end, "form": "10-K", "accession": inputs["annual_history"]["revenue"][0].get("accession"),
+            "tag": "bridge review", "source": "selected annual XBRL facts: no separately reported preferred, redeemable-NCI, or other senior equity claim; zero is a disclosed bridge conclusion",
+        }
 
 
 def model_call(client: genai.Client, role: str, task: str, context: dict[str, Any], expected_output: str, role_instructions: str = "") -> str:
@@ -377,21 +870,29 @@ def model_call(client: genai.Client, role: str, task: str, context: dict[str, An
         "Return Markdown only.\n\n" + role_instructions + "\n\n" + json.dumps(payload, default=str)
     )
     last_error: Exception | None = None
+    attempts: list[dict[str, str]] = []
     response = None
-    for attempt, delay in enumerate((0, 2)):
+    models = configured_gemini_models()
+    for attempt, delay in enumerate(GEMINI_RETRY_DELAYS, start=1):
         if delay:
-            time.sleep(delay)
-        for model in GEMINI_MODELS:
+            # A small jitter prevents identical live desks from retrying at the
+            # same instant.  The total planned wait remains bounded.
+            time.sleep(delay + random.uniform(0, 0.35))
+        for model in models:
             try:
-                print(f"{role}: Gemini attempt {attempt + 1}/{2} with {model}", flush=True)
+                print(f"{role}: Gemini attempt {attempt}/{len(GEMINI_RETRY_DELAYS)} with {model}", flush=True)
                 response = client.models.generate_content(model=model, contents=instruction)
                 break
             except Exception as error:
                 last_error = error
+                attempts.append({"model": model, "error_type": type(error).__name__, "transient": str(transient_model_error(error)).lower()})
+                if not transient_model_error(error):
+                    raise ModelServiceError(role, attempts, error) from error
         if response is not None:
             break
     if response is None:
-        raise RuntimeError("No configured Gemini model completed the role call.") from last_error
+        assert last_error is not None
+        raise ModelServiceError(role, attempts, last_error) from last_error
     result = (response.text or "").strip()
     if not result:
         raise RuntimeError(f"{role} returned no text. Save the run and retry this role.")
@@ -485,9 +986,16 @@ def main() -> None:
         if not supplied.startswith("https://www.sec.gov/") or expected not in supplied:
             raise SystemExit("Supplied earnings-release URL must be an SEC Archives URL for the selected ticker.")
         release_url, release_text = supplied, plain_text(get_text(session, supplied))
+        if not is_exhibit_99_1_document(release_text):
+            raise SystemExit("Supplied earnings-release URL must identify an Exhibit 99.1 document for the selected ticker.")
     historical_as_of = release.get("filingDate")
-    latest_10k = baseline_filing(filings, as_of=historical_as_of)
-    latest_10q = first_filing([filing for filing in filings if filing.get("filingDate", "") <= historical_as_of], "10-Q")
+    try:
+        latest_10k = baseline_filing(filings, as_of=historical_as_of)
+        latest_10q = first_filing([filing for filing in filings if filing.get("filingDate", "") <= historical_as_of], "10-Q")
+    except SystemExit:
+        filings = filings + archived_filings(session, submissions)
+        latest_10k = baseline_filing(filings, as_of=historical_as_of)
+        latest_10q = first_filing([filing for filing in filings if filing.get("filingDate", "") <= historical_as_of], "10-Q")
     print(f"Step 4/7: download baseline {latest_10k['form']}")
     ten_k_text = plain_text(get_text(session, accession_url(cik, latest_10k)))
     ten_q_text = plain_text(get_text(session, accession_url(cik, latest_10q)))
@@ -495,12 +1003,20 @@ def main() -> None:
     facts = get_json(session, f"{SEC_DATA}/api/xbrl/companyfacts/CIK{cik}.json")
     numbers = annual_numbers(facts, as_of=historical_as_of)
     add_prior_year_equity(facts, numbers, as_of=historical_as_of)
+    financial_inputs = valuation_inputs(facts, numbers, as_of=historical_as_of, release=release)
+    apply_filing_valuation_normalizations(financial_inputs, facts, ten_k_text, as_of=historical_as_of)
     if args.sec_acceptance_time:
         release["acceptanceDateTime"] = args.sec_acceptance_time
     release_time, release_time_source, release_time_fallback = earnings_release_time(release, release_text)
     if args.sec_acceptance_time:
         release_time_source = "user-supplied EDGAR Accepted timestamp; presentation override"
         release_time_fallback = True
+    if not peers:
+        peers, peer_rationale = peer_selection.select(ticker, submissions.get("sic"))
+    else:
+        peer_rationale = {"method": "user-supplied override", "target_sic": str(submissions.get("sic", "not available")), "candidates": peers}
+    automatic_market: dict[str, Any] | None = None
+    wrds_beta: dict[str, Any] | None = None
     if args.market_file:
         try:
             selected = market_data.last_close_before(args.market_file, ticker, release_time)
@@ -510,10 +1026,27 @@ def main() -> None:
             raise SystemExit("Market-data file has no official close before the earnings-release timestamp. Do not substitute a price.")
         args.price_date, args.price = selected[0].isoformat(), selected[1]
         args.price_source = f"LSEG Workspace export: {args.market_file.name}; selected from the last regular-session close before the earnings-release timestamp"
-    if not peers:
-        peers, peer_rationale = peer_selection.select(ticker, submissions.get("sic"))
+        try:
+            wrds_beta = automatic_wrds_market_data(ticker, release_time, beta_only=True)
+        except MarketDataServiceError as error:
+            # An LSEG price remains valid without beta.  Preserve the precise
+            # limit for the separate company valuation layer instead of
+            # changing the source-selected close.
+            wrds_beta = {"error": str(error)}
+    elif args.price is None:
+        print("Step 5/7: retrieve point-in-time WRDS CRSP market data")
+        try:
+            automatic_market = automatic_wrds_market_data(ticker, release_time, relative_peers=peers)
+        except MarketDataServiceError as error:
+            raise SystemExit(f"Authorized market data unavailable: {error}") from error
+        args.price = float(automatic_market["close"]["value"])
+        args.price_date = str(automatic_market["close"]["date"])
+        args.price_source = str(automatic_market["close"]["source"])
     else:
-        peer_rationale = {"method": "user-supplied override", "target_sic": str(submissions.get("sic", "not available")), "candidates": peers}
+        try:
+            wrds_beta = automatic_wrds_market_data(ticker, release_time, beta_only=True)
+        except MarketDataServiceError as error:
+            wrds_beta = {"error": str(error)}
     print("Step 6/7: calculate ratios in code")
     ratios = calculated_ratios(numbers)
     diluted_eps = float(numbers.get("diluted_eps", {}).get("value", 0))
@@ -554,6 +1087,7 @@ def main() -> None:
         "company": name,
         "sources": sources,
         "annual_numbers": numbers,
+        "financial_inputs": financial_inputs,
         "ratios_calculated_in_code": ratios,
         "revenue_history": revenue_history,
         "price": {"value": args.price, "date": args.price_date, "source": args.price_source,
@@ -570,6 +1104,30 @@ def main() -> None:
         "latest_10q_excerpt": ten_q_text[:12000],
         "earnings_release_excerpt": release_text[:24000],
     }
+    if automatic_market:
+        # Retain only derived observations and methodology.  Raw licensed CRSP
+        # rows remain in WRDS and are never written to the run or repository.
+        evidence["market_data"] = {
+            **automatic_market["liquidity"],
+            "source": "WRDS Compustat authorized retrieval (CRSP retained separately for historical-beta comparison)",
+            "beta": automatic_market["beta"],
+            "coverage": automatic_market["coverage"],
+            "permno": automatic_market["permno"],
+        }
+        if isinstance(automatic_market.get("relative_multiples"), dict):
+            evidence["relative_valuation"] = automatic_market["relative_multiples"]
+    elif wrds_beta:
+        evidence["market_beta"] = wrds_beta
+    beta_summary = automatic_market.get("beta") if automatic_market else (wrds_beta.get("beta") if wrds_beta else None)
+    if isinstance(beta_summary, dict):
+        try:
+            evidence["valuation_market_inputs"] = {
+                "beta": beta_summary,
+                **public_market_inputs.market_assumptions(release_time.date().isoformat()),
+            }
+        except public_market_inputs.PublicMarketInputError as error:
+            evidence["valuation_market_inputs"] = {"beta": beta_summary, "error": str(error)}
+    evidence["company_valuation"] = company_valuation_service.build(evidence)
     filings_dir = run_dir / "filings"
     filings_dir.mkdir(exist_ok=True)
     (filings_dir / "latest_10k.txt").write_text(ten_k_text, encoding="utf-8")

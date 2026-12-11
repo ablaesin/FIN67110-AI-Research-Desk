@@ -4,6 +4,11 @@ Team: Abraham Blaesing, Brody Oliver, and Gabriel DePalma.
 
 The latest application snapshot is `e08557cb3280ff8e74c8775ff5d435dd602fe30c`. The audit snapshot is `a681538b733607400fe3024235f8b7ed360d1090`; the corrected product-manual snapshot is `87325b14cd8b90bd9930d5184470f4b565fe4918`. The course requires GitHub file or tree permalinks that freeze the submitted state.
 
+Final stabilization is currently local-only and pending team review. The local candidate
+commits are `98128ec`, `eafc24e`, `9c362e3`, and `154fb73`. Do not replace the
+permanent links below until the reviewed final commit is pushed. See
+[`final-validation.md`](final-validation.md) for the testing record and its limits.
+
 1. Desk: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/e08557cb3280ff8e74c8775ff5d435dd602fe30c`
 2. Live record: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/tree/e08557cb3280ff8e74c8775ff5d435dd602fe30c/runs/live`
 3. Audits: `https://github.com/ablaesin/FIN67110-AI-Research-Desk/blob/a681538b733607400fe3024235f8b7ed360d1090/audits.md`

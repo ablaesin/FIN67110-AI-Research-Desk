@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import worksheet_hook  # noqa: E402
 
 
-NUMBER = re.compile(r"(?<![A-Za-z0-9])(?:-?\d+(?:\.\d+)?%|(?:\$-?|-?\$|-)?\d[\d,]*(?:\.\d+)?)(?![A-Za-z0-9.])")
+NUMBER = re.compile(r"(?<![A-Za-z0-9])(?:-?\d+(?:\.\d+)?%|(?:\$-?|-?\$|-)?\d[\d,]*(?:\.\d+)?)(?:(?=[BbMmKk](?![A-Za-z0-9]))|(?![A-Za-z0-9]|\.\d))")
 VALUATION_MATERIALITY = 0.20
 
 
@@ -167,6 +167,28 @@ def verify_worksheet_valuation_reconciliation(text: str, evidence: dict) -> None
     filing-backed explanation; Insufficient Evidence is not a substitute when
     a completed price-and-valuation record can support a judgment.
     """
+    company = evidence.get("company_valuation") if isinstance(evidence.get("company_valuation"), dict) else {}
+    if company.get("status") == "complete":
+        # A completed, traceable company valuation supersedes the historical
+        # teaching worksheet for the rating decision.  The worksheet remains
+        # in the report as a benchmark, but cannot control the recommendation.
+        cases = company.get("scenarios", {})
+        section = re.search(r"(?ims)^#{1,6}\s+investment recommendation\s*$(.*?)(?=^#{1,6}\s|\Z)", text)
+        body = section.group(1).lower() if section else ""
+        if "company-specific valuation" not in body or "valuation reconciliation" not in body:
+            raise SystemExit("refused: final report recommendation does not reconcile the completed company-specific valuation")
+        for name in ("bear", "base", "bull"):
+            value = cases.get(name, {}).get("equity_value_per_share") if isinstance(cases.get(name), dict) else None
+            if value is None or f"${float(value):.2f}" not in text:
+                raise SystemExit(f"refused: final report does not state the company-specific {name} valuation")
+        decision = company.get("recommendation") if isinstance(company.get("recommendation"), dict) else {}
+        expected_rating = str(decision.get("rating") or "")
+        stated = re.search(r"(?im)^\s*\*\*Recommendation:\*\*\s*(Buy|Hold|Sell|Insufficient Evidence)\b", body)
+        if expected_rating and (not stated or stated.group(1).lower() != expected_rating.lower()):
+            raise SystemExit("refused: final report recommendation does not match the saved deterministic valuation decision")
+        if expected_rating and f"{float(decision.get('threshold', .15)) * 100:.0f}% implied upside or downside" not in body:
+            raise SystemExit("refused: final report does not state the deterministic valuation recommendation threshold")
+        return
     calculations = evidence.get("worksheet_calculations", {})
     values = (evidence.get("price", {}).get("value"), calculations.get("low_case_per_share"), calculations.get("middle_case_per_share"))
     if not all(isinstance(value, (int, float)) for value in values):
