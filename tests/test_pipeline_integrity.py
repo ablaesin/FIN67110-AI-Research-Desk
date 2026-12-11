@@ -107,6 +107,35 @@ class PipelineIntegrityTests(unittest.TestCase):
             "**Rationale:** Annual capital-expenditure evidence is absent, so valuation is incomplete.\n"
         )
 
+    def test_client_report_formatter_puts_decision_first_and_keeps_tags_in_appendix(self) -> None:
+        evidence = {
+            "annual_numbers": {
+                "net_income": {"value": 100.0},
+            },
+            "ratios_calculated_in_code": {
+                "annual_revenue_growth": {"value": .16},
+                "operating_margin": {"value": .11},
+                "debt_to_equity": {"value": .4},
+                "free_cash_flow": {"value": 90.0},
+            },
+        }
+        verified = (
+            "TEST — filings: 10-K 0000000000-00-000001\n\n"
+            "## Code verifier marks\n| Claim | Mark |\n| --- | --- |\n| revenue | Correct |\n\n"
+            "# Overview\nAnnual revenue grew 16% (tag: `Revenues`).\n\n"
+            "# Investment Recommendation\n**Recommendation:** Buy\n"
+            "**Rationale:** The base value is above market price on saved evidence.\n"
+            "**Valuation reconciliation:** completed valuation.\n"
+        )
+        client, appendix = one_desk._split_client_report(
+            verified, evidence, "Worksheet remains a benchmark.", "## Company-specific valuation\nCompleted valuation.")
+        self.assertTrue(client.startswith("# Investment Recommendation"))
+        self.assertIn("| Criterion | Score | Key financial number | One-line reasoning |", client)
+        self.assertIn("| Revenue growth | 5/5 | 16.00%", client)
+        self.assertNotIn("tag:", client.lower())
+        self.assertIn("## Evidence appendix", appendix)
+        self.assertIn("tag: `Revenues`", appendix)
+
     def test_completed_material_downside_can_support_a_reviewed_sell(self) -> None:
         evidence = {"price": {"value": 100.0}, "worksheet_calculations": {"low_case_per_share": 40.0, "middle_case_per_share": 60.0}}
         report = "## Investment Recommendation\n\n**Recommendation: Hold**\n**Rationale:** Profitability is strong.\n"

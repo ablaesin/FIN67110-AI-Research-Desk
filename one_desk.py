@@ -256,6 +256,143 @@ def reconcile_recommendation_with_worksheet(report: str, evidence: dict, review:
     return report[:start] + insertion + section + report[end:]
 
 
+def _score_from_cutoffs(value: float, cutoffs: tuple[tuple[float, int], ...]) -> int:
+    """Return a documented 1--5 score without asking a model to recalculate it."""
+    for floor, score in cutoffs:
+        if value >= floor:
+            return score
+    return 1
+
+
+def _criterion_scores_table(evidence: dict) -> str:
+    """Render the Financial Analyst's fixed-score criteria for a client report.
+
+    The roles already define these four fixed cutoffs.  This formatter reads
+    only aligned annual facts and code-calculated ratios already saved in the
+    run.  It intentionally does not write scores back into evidence or affect
+    the investment recommendation.
+    """
+    ratios = evidence.get("ratios_calculated_in_code", {})
+    annual = evidence.get("annual_numbers", {})
+    if not isinstance(ratios, dict) or not isinstance(annual, dict):
+        return "## Criterion scores\n\nNo aligned annual financial criteria are available to score."
+
+    def ratio(name: str) -> float | None:
+        item = ratios.get(name, {})
+        value = item.get("value") if isinstance(item, dict) else None
+        return float(value) if isinstance(value, (int, float)) else None
+
+    def fact(name: str) -> float | None:
+        item = annual.get(name, {})
+        value = item.get("value") if isinstance(item, dict) else None
+        return float(value) if isinstance(value, (int, float)) else None
+
+    rows: list[tuple[str, str, str, str]] = []
+    growth = ratio("annual_revenue_growth")
+    if growth is None:
+        rows.append(("Revenue growth", "Not scored", "Not available", "Aligned annual revenue growth is unavailable."))
+    else:
+        score = _score_from_cutoffs(growth, ((.15, 5), (.08, 4), (0, 3), (-.10, 2)))
+        rows.append(("Revenue growth", f"{score}/5", f"{growth * 100:.2f}%",
+                     f"Annual growth meets the {score}/5 fixed cutoff."))
+
+    margin = ratio("operating_margin")
+    if margin is None:
+        rows.append(("Operating margin", "Not scored", "Not available", "Aligned operating income and revenue are unavailable."))
+    else:
+        score = _score_from_cutoffs(margin, ((.20, 5), (.10, 4), (.05, 3), (0, 2)))
+        rows.append(("Operating margin", f"{score}/5", f"{margin * 100:.2f}%",
+                     f"The reported annual margin meets the {score}/5 fixed cutoff."))
+
+    leverage = ratio("debt_to_equity")
+    if leverage is None:
+        rows.append(("Financial stability", "Not scored", "Not available", "Aligned debt and equity are unavailable."))
+    else:
+        # Lower debt-to-equity is better under the fixed Financial Analyst rule.
+        score = 5 if leverage < .5 else 4 if leverage < 1 else 3 if leverage < 2 else 2 if leverage < 3 else 1
+        rows.append(("Financial stability", f"{score}/5", f"{leverage:.2f}x debt-to-equity",
+                     f"Leverage falls in the {score}/5 fixed debt-to-equity band."))
+
+    fcf = ratio("free_cash_flow")
+    net_income = fact("net_income")
+    if fcf is None or net_income is None or net_income <= 0:
+        rows.append(("Free-cash-flow conversion", "Not scored", "Not meaningful or unavailable",
+                     "Conversion is not scored when annual net income is nonpositive or an aligned cash-flow fact is unavailable."))
+    else:
+        conversion = fcf / net_income
+        score = _score_from_cutoffs(conversion, ((1, 5), (.75, 4), (.50, 3), (0, 2)))
+        rows.append(("Free-cash-flow conversion", f"{score}/5", f"{conversion * 100:.2f}%",
+                     f"Free cash flow as a share of annual net income meets the {score}/5 fixed cutoff."))
+
+    lines = [
+        "## Criterion scores",
+        "",
+        "| Criterion | Score | Key financial number | One-line reasoning |",
+        "| --- | --- | --- | --- |",
+    ]
+    lines.extend(f"| {criterion} | {score} | {number} | {reasoning} |" for criterion, score, number, reasoning in rows)
+    return "\n".join(lines)
+
+
+def _strip_client_filing_tags(text: str) -> str:
+    """Remove technical filing tags from client-facing prose, not the appendix."""
+    # These patterns occur in agent prose.  The exact, source-tagged text is
+    # retained below in the Evidence appendix for traceability.
+    text = re.sub(r"\s*\((?:tag|tags)\s*:\s*[^)]*\)", "", text, flags=re.I)
+    text = re.sub(r";\s*(?:source|filing line)\s*:\s*[^)]*", "", text, flags=re.I)
+    text = re.sub(r"\s*\((?:source|filing line)\s*:\s*[^)]*\)", "", text, flags=re.I)
+    # Agent prose occasionally makes a filing-line citation its own clause.
+    # Remove the full clause, including any quoted table line, before it can
+    # leave fragments such as ".1)" in the client report.
+    text = re.sub(r"(?im)\s*filing line\s*:\s*[^\n]*", "", text)
+    text = re.sub(r"\s*\(XBRL\s+[^)]*\)", "", text, flags=re.I)
+    text = re.sub(r"`(?:[A-Za-z][A-Za-z0-9_]*|earnings_release_excerpt|business_and_mda_excerpt|latest_10q_excerpt)`", "", text)
+    text = re.sub(r"\(\s*\)", "", text)
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r"\s+([,.;:])", r"\1", text)
+    return text
+
+
+def _split_client_report(verified: str, evidence: dict, reconciliation: str, company_valuation: str) -> tuple[str, str]:
+    """Put the decision first and keep tagged proof in a separate appendix."""
+    start = re.search(r"(?im)^#\s+overview\s*$", verified)
+    client_body = verified[start.start():] if start else verified
+    recommendation = _recommendation_section(verified)
+    if recommendation:
+        heading = re.search(r"(?im)^#{1,6}\s+investment recommendation\s*$", verified)
+        assert heading is not None
+        client_recommendation = heading.group(0) + verified[recommendation[0]:recommendation[1]]
+    else:
+        client_recommendation = "# Investment Recommendation\n\nNo explicit rating was generated from the saved evidence."
+    # The report's original recommendation is not repeated later in the client
+    # narrative.  The report hook reads this first, complete decision section.
+    body_recommendation = _recommendation_section(client_body)
+    if body_recommendation:
+        heading = re.search(r"(?im)^#{1,6}\s+investment recommendation\s*$", client_body)
+        assert heading is not None
+        client_body = client_body[:heading.start()] + client_body[body_recommendation[1]:]
+    client = "\n\n".join((
+        _strip_client_filing_tags(client_recommendation).strip(),
+        _strip_client_filing_tags(company_valuation).strip(),
+        "## Course worksheet benchmark\n" + reconciliation,
+        _criterion_scores_table(evidence),
+        _strip_client_filing_tags(client_body).strip(),
+    )).strip()
+    if start:
+        appendix = "\n\n".join((
+            "## Evidence appendix",
+            "### Filing and verification record\n" + verified[:start.start()].strip(),
+            "### Source-tagged underlying analysis\n" + verified[start.start():].strip(),
+        ))
+    else:
+        appendix = "\n\n".join((
+            "## Evidence appendix",
+            "### Filing and verification record\nNo separate verifier record was saved.",
+            "### Source-tagged underlying analysis\n" + verified.strip(),
+        ))
+    return client, appendix
+
+
 def final_report(run: Path) -> Path:
     evidence = json.loads((run / "evidence.json").read_text(encoding="utf-8"))
     # Recreate deterministic, formula-labelled ratios that may predate a
@@ -381,8 +518,12 @@ def final_report(run: Path) -> Path:
     else:
         limits = valuation.get("limitations", []) if isinstance(valuation, dict) else []
         company_valuation = "## Company-specific valuation\nNot completed: " + ("; ".join(map(str, limits)) if limits else "required dated inputs are unavailable.")
+    client, appendix = _split_client_report(verified, evidence, reconciliation, company_valuation)
     out = run / "final_report.md"
-    out.write_text("Filings read: " + "; ".join(names) + "\n\n" + verified + "\n\n## Worksheet valuation reconciliation\n" + reconciliation + "\n\n" + company_valuation + "\n\n## Worksheet view\n" + worksheet, encoding="utf-8")
+    out.write_text(
+        client + "\n\n" + appendix + "\n\n## Worksheet view\n" + worksheet,
+        encoding="utf-8",
+    )
     return out
 
 
