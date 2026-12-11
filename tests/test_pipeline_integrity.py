@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -22,6 +23,21 @@ def fact(value: float, end: str, filed: str, tag: str) -> dict:
 
 
 class PipelineIntegrityTests(unittest.TestCase):
+    def test_ticker_resolution_uses_unique_sec_historical_match_when_current_record_has_no_annual_history(self) -> None:
+        current = {"0": {"ticker": "XOM", "cik_str": 2115436, "title": "Successor Holdings"}}
+        with patch.object(desk, "get_json", return_value=current), \
+             patch.object(desk, "_has_annual_baseline", return_value=False), \
+             patch.object(desk, "historical_ticker_candidates", return_value=[("0000034088", "EXXON MOBIL CORP (XOM)")]):
+            self.assertEqual(desk.resolve_ticker(object(), "XOM"), ("0000034088", "EXXON MOBIL CORP (XOM)"))
+
+    def test_ticker_resolution_refuses_ambiguous_historical_identity(self) -> None:
+        current = {"0": {"ticker": "TEST", "cik_str": 1, "title": "Current Issuer"}}
+        with patch.object(desk, "get_json", return_value=current), \
+             patch.object(desk, "_has_annual_baseline", return_value=False), \
+             patch.object(desk, "historical_ticker_candidates", return_value=[("0000000002", "A (TEST)"), ("0000000003", "B (TEST)")]):
+            with self.assertRaisesRegex(SystemExit, "more than one historical issuer"):
+                desk.resolve_ticker(object(), "TEST")
+
     def test_annual_numbers_do_not_mix_fiscal_periods(self) -> None:
         facts = {"facts": {"us-gaap": {
             "Revenues": {"units": {"USD": [fact(200, "2025-12-31", "2026-02-01", "Revenues")]}},
@@ -39,7 +55,9 @@ class PipelineIntegrityTests(unittest.TestCase):
         }}}
         numbers = desk.annual_numbers(facts, as_of="2026-03-01")
         self.assertEqual(numbers["capital_expenditures"]["tag"], "PaymentsToAcquireProductiveAssets")
-        self.assertEqual(desk.calculated_ratios(numbers)["free_cash_flow"]["value"], 150.0)
+        ratios = desk.calculated_ratios(numbers)
+        self.assertEqual(ratios["free_cash_flow"]["value"], 150.0)
+        self.assertEqual(ratios["capital_expenditures_as_percent_of_operating_cash_flow"]["value"], .25)
 
     def test_as_of_date_excludes_later_annual_filing(self) -> None:
         facts = {"facts": {"us-gaap": {"Revenues": {"units": {"USD": [
@@ -137,6 +155,15 @@ class PipelineIntegrityTests(unittest.TestCase):
             }), encoding="utf-8")
             supported = report_hook.support_values(run)
         self.assertTrue(any(abs(value + 0.03) < 0.0001 for value in supported))
+
+    def test_report_hook_reads_a_filing_number_at_sentence_end(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            filings = run / "filings"; filings.mkdir()
+            (run / "evidence.json").write_text("{}", encoding="utf-8")
+            (filings / "latest_10k.txt").write_text("The issuer was incorporated in 1882.", encoding="utf-8")
+            supported = report_hook.support_values(run)
+        self.assertIn(1882.0, supported)
 
 
 if __name__ == "__main__":

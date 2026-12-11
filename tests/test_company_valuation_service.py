@@ -97,6 +97,18 @@ class CompanyValuationServiceTests(unittest.TestCase):
         self.assertAlmostEqual(base["equity_value_per_share"], expected)
         self.assertEqual(result["assumptions"]["methodology_weights"], {"forward_price_to_earnings": .70, "forward_price_to_sales": .30})
 
+    def test_positive_eps_and_net_income_can_support_pe_when_operating_income_tag_is_absent(self) -> None:
+        evidence = _base_evidence(net_income=120, operating_income=0, revenue=1000, equity=800, cfo=105, capex=15)
+        evidence["annual_numbers"].pop("operating_income")
+        evidence["ticker"] = "TEST"
+        evidence["relative_valuation"] = {"target": "TEST", "peers": [], "by_ticker": {"TEST": {
+            "earnings_multiple": {"p25": 10, "median": 12, "p75": 14},
+            "revenue_multiple": {"p25": 1, "median": 1.2, "p75": 1.4},
+        }}}
+        result = company_valuation_service.build(evidence)
+        self.assertIn("forward earnings", result["method"])
+        self.assertIsNotNone(result["scenarios"]["base"]["forward_earnings_value"])
+
     def test_market_premium_to_target_history_requires_substantive_review(self) -> None:
         result = {"market_price": 200, "scenarios": {"base": {"equity_value_per_share": 100}},
                   "relative_valuation_crosscheck": {"earnings": {"target_historical_implied_per_share": {"median": 100}}}}

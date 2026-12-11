@@ -258,6 +258,13 @@ def reconcile_recommendation_with_worksheet(report: str, evidence: dict, review:
 
 def final_report(run: Path) -> Path:
     evidence = json.loads((run / "evidence.json").read_text(encoding="utf-8"))
+    # Recreate deterministic, formula-labelled ratios that may predate a
+    # calculation added after an interrupted run.  This uses only saved,
+    # aligned annual facts; it never asks a model to repair a numeric claim.
+    ratios = evidence.setdefault("ratios_calculated_in_code", {})
+    if isinstance(ratios, dict) and isinstance(evidence.get("annual_numbers"), dict):
+        for key, value in desk.calculated_ratios(evidence["annual_numbers"]).items():
+            ratios.setdefault(key, value)
     # Rebuild only the deterministic valuation from the already saved,
     # point-in-time evidence. This keeps a resumed report aligned with current
     # valuation safeguards without repeating SEC collection or any model role.

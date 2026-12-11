@@ -676,7 +676,13 @@ def _comparable_operating_company(evidence: dict[str, Any]) -> dict[str, Any] | 
     revenue = _number(evidence, "revenue")
     eps = _number(evidence, "diluted_eps")
     operating_income = _number(evidence, "operating_income")
-    profitable = bool(eps and eps > 0 and operating_income and operating_income > 0)
+    net_income = _number(evidence, "net_income")
+    # Some valid nonfinancial issuers do not report a consolidated operating
+    # income XBRL tag, particularly where the income statement is organized
+    # around production or upstream/downstream results.  Positive dated GAAP
+    # net income and positive diluted EPS still support an equity P/E method.
+    # The SIC financial-institution route is selected before this function.
+    profitable = bool(eps and eps > 0 and ((operating_income is not None and operating_income > 0) or (net_income is not None and net_income > 0)))
     growth = _forward_growth(evidence, profitable=profitable)
     if growth is None or revenue is None or revenue <= 0:
         return None

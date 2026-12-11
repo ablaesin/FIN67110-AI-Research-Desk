@@ -37,6 +37,7 @@ RUNS = ROOT / "runs"
 WRDS_MARKET_SCRIPT = ROOT / "wrds_market.py"
 SEC_DATA = "https://data.sec.gov"
 SEC_ARCHIVES = "https://www.sec.gov/Archives/edgar/data"
+SEC_EFTS = "https://efts.sec.gov/LATEST/search-index"
 GEMINI_TIMEOUT_MS = 45_000
 # Gemini 3.5 Flash is visible to this project, but it is deliberately not
 # enabled by default.  Models.list does not disclose whether a project is on a
@@ -179,11 +180,71 @@ def first_substantive_paragraph(text: str) -> str:
     return next((paragraph for paragraph in paragraphs if len(paragraph) >= 120), paragraphs[0] if paragraphs else "")
 
 
+def _has_annual_baseline(session: requests.Session, cik: str) -> bool:
+    """Confirm that an SEC issuer record can support a desk baseline.
+
+    The current ticker file is useful but not a complete historical identity
+    source.  A listed symbol may move to a successor issuer while a prior SEC
+    registrant still owns the filing history needed for a point-in-time run.
+    """
+    try:
+        submissions = get_json(session, f"{SEC_DATA}/submissions/CIK{cik}.json")
+        forms = {str(item.get("form", "")) for item in recent_filings(submissions)}
+        if forms.intersection({"10-K", "10", "10-12B", "10-12B/A"}):
+            return True
+        return any(str(item.get("form", "")) in {"10-K", "10", "10-12B", "10-12B/A"}
+                   for item in archived_filings(session, submissions))
+    except (requests.RequestException, KeyError, TypeError, ValueError):
+        return False
+
+
+def historical_ticker_candidates(session: requests.Session, ticker: str) -> list[tuple[str, str]]:
+    """Return exact historical ticker matches from the SEC full-text index.
+
+    The SEC index display name records the issuer and ticker as filed.  Match
+    the parenthesized symbol exactly, then require a usable SEC annual-filing
+    history before accepting the candidate.  This avoids a company-specific
+    override while handling legitimate ticker succession.
+    """
+    try:
+        response = session.get(SEC_EFTS, params={"q": ticker.upper(), "forms": "10-K", "dateRange": "all"}, timeout=30)
+        response.raise_for_status()
+        hits = response.json().get("hits", {}).get("hits", [])
+    except (requests.RequestException, ValueError, AttributeError):
+        return []
+    output: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    exact = re.compile(rf"\({re.escape(ticker.upper())}\)", re.I)
+    for hit in hits:
+        source = hit.get("_source", {}) if isinstance(hit, dict) else {}
+        names = source.get("display_names", []) if isinstance(source, dict) else []
+        ciks = source.get("ciks", []) if isinstance(source, dict) else []
+        matched_name = next((str(name) for name in names if exact.search(str(name))), None)
+        if not matched_name:
+            continue
+        for raw_cik in ciks:
+            cik = str(raw_cik).zfill(10)
+            if cik in seen or not _has_annual_baseline(session, cik):
+                continue
+            seen.add(cik)
+            # SEC's own display name is retained for the identity audit trail.
+            output.append((cik, matched_name))
+    return output
+
+
 def resolve_ticker(session: requests.Session, ticker: str) -> tuple[str, str]:
     records = get_json(session, "https://www.sec.gov/files/company_tickers.json")
     for record in records.values():
         if record["ticker"].upper() == ticker.upper():
-            return str(record["cik_str"]).zfill(10), record["title"]
+            cik = str(record["cik_str"]).zfill(10)
+            if _has_annual_baseline(session, cik):
+                return cik, record["title"]
+            historical = historical_ticker_candidates(session, ticker)
+            if len(historical) == 1:
+                return historical[0]
+            if not historical:
+                raise SystemExit(f"SEC found ticker {ticker.upper()}, but its current issuer record has no usable annual filing history.")
+            raise SystemExit(f"SEC found more than one historical issuer for {ticker.upper()}; choose an issuer explicitly rather than risking a wrong-company run.")
     raise SystemExit(f"SEC did not find ticker {ticker.upper()}.")
 
 
@@ -554,6 +615,13 @@ def calculated_ratios(numbers: dict[str, dict[str, Any]]) -> dict[str, dict[str,
         formulas["current_ratio"] = ("current_assets / current_liabilities", divide(value["current_assets"], value["current_liabilities"]))
     if aligned("cash_from_operations", "capital_expenditures"):
         formulas["free_cash_flow"] = ("cash_from_operations - capital_expenditures", value["cash_from_operations"] - value["capital_expenditures"])
+        # This is informative only when both cash-flow facts are aligned.  It
+        # is deliberately not called a return or a conversion measure when
+        # net income is negative.
+        formulas["capital_expenditures_as_percent_of_operating_cash_flow"] = (
+            "capital_expenditures / cash_from_operations",
+            divide(value["capital_expenditures"], value["cash_from_operations"]),
+        )
     return {name: {"formula": formula, "value": ratio} for name, (formula, ratio) in formulas.items() if ratio is not None}
 
 
