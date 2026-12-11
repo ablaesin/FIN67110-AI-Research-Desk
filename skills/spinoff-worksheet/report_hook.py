@@ -167,6 +167,21 @@ def verify_worksheet_valuation_reconciliation(text: str, evidence: dict) -> None
     filing-backed explanation; Insufficient Evidence is not a substitute when
     a completed price-and-valuation record can support a judgment.
     """
+    company = evidence.get("company_valuation") if isinstance(evidence.get("company_valuation"), dict) else {}
+    if company.get("status") == "complete":
+        # A completed, traceable company valuation supersedes the historical
+        # teaching worksheet for the rating decision.  The worksheet remains
+        # in the report as a benchmark, but cannot control the recommendation.
+        cases = company.get("scenarios", {})
+        section = re.search(r"(?ims)^#{1,6}\s+investment recommendation\s*$(.*?)(?=^#{1,6}\s|\Z)", text)
+        body = section.group(1).lower() if section else ""
+        if "company-specific valuation" not in body or "valuation reconciliation" not in body:
+            raise SystemExit("refused: final report recommendation does not reconcile the completed company-specific valuation")
+        for name in ("bear", "base", "bull"):
+            value = cases.get(name, {}).get("equity_value_per_share") if isinstance(cases.get(name), dict) else None
+            if value is None or f"${float(value):.2f}" not in text:
+                raise SystemExit(f"refused: final report does not state the company-specific {name} valuation")
+        return
     calculations = evidence.get("worksheet_calculations", {})
     values = (evidence.get("price", {}).get("value"), calculations.get("low_case_per_share"), calculations.get("middle_case_per_share"))
     if not all(isinstance(value, (int, float)) for value in values):

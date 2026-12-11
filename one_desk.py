@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -118,6 +119,32 @@ def _valuation_relationship(price: float, low: float, middle: float) -> tuple[st
 
 def recommendation_review(run: Path, report: str, evidence: dict, worksheet: str) -> str | None:
     """Run one bounded, post-worksheet decision review when both cases exist."""
+    company = evidence.get("company_valuation") if isinstance(evidence.get("company_valuation"), dict) else {}
+    if company.get("status") == "complete":
+        cases = company.get("scenarios", {})
+        price = float(company.get("market_price"))
+        bear, base, bull = (float(cases[name]["equity_value_per_share"]) for name in ("bear", "base", "bull"))
+        method = str(company.get("method") or "company-specific valuation")
+        # A completed company valuation controls the rating.  The original
+        # worksheet remains a course benchmark and is not an input here.
+        if price >= bull * 1.20:
+            rating, conviction = "Sell", "Moderate"
+            direction = "The market price exceeds even the bull scenario by at least 20%."
+        elif price <= bear * 0.80:
+            rating, conviction = "Buy", "Moderate"
+            direction = "The market price is at least 20% below even the bear scenario."
+        else:
+            rating, conviction = "Hold", "Low"
+            direction = "The market price falls within or near the company-valuation scenario range."
+        return (
+            f"**Recommendation:** {rating}\n"
+            f"**Rationale:** {direction} The completed company-specific valuation reports ${bear:.2f} bear, ${base:.2f} base, and ${bull:.2f} bull per share versus ${price:.2f}. "
+            f"Conviction: {conviction}. Principal risks: discount-rate sensitivity, forecast-growth or profitability sensitivity, and the method-specific financial-input limits. "
+            f"The view would change if the dated financial inputs or scenario evidence moves the range materially.\n"
+            f"**Valuation reconciliation:** This rating uses the completed {method}. "
+            + (f"WACC is {float(company['wacc']) * 100:.2f}%; " if isinstance(company.get("wacc"), (int, float)) else "It is an equity valuation, so it uses CAPM cost of equity rather than an incomplete WACC bridge; ")
+            + (f"reverse-DCF five-year FCFF growth is {float(company['reverse_dcf_five_year_fcff_growth']) * 100:.2f}%." if isinstance(company.get("reverse_dcf_five_year_fcff_growth"), (int, float)) else "the stated scenario assumptions are saved with the run.")
+        )
     values = _worksheet_values(evidence)
     if values is None:
         return None
@@ -174,6 +201,14 @@ def reconcile_recommendation_with_worksheet(report: str, evidence: dict, review:
     if not bounds:
         return report
     start, end = bounds
+    company = evidence.get("company_valuation") if isinstance(evidence.get("company_valuation"), dict) else {}
+    if company.get("status") == "complete":
+        # The deterministic valuation review is the controlling recommendation.
+        # Remove the model's earlier rating rather than displaying two ratings.
+        if review is None:
+            raise RuntimeError("A completed company valuation requires the deterministic recommendation review.")
+        # ``start`` is already immediately after the retained heading.
+        return report[:start] + "\n\n" + review + "\n" + report[end:]
     section = report[start:end]
     if "Worksheet valuation reconciliation" in section:
         return report
@@ -214,14 +249,27 @@ def final_report(run: Path) -> Path:
     verified = re.sub(r"(?i)\btrailing\s+diluted\s+EPS\b", "annual diluted EPS", verified)
     worksheet = (run / "worksheet.md").read_text(encoding="utf-8")
     source_report = (run / "report.md").read_text(encoding="utf-8")
-    review = recommendation_review(run, source_report, evidence, worksheet)
+    try:
+        review = recommendation_review(run, source_report, evidence, worksheet)
+    except Exception as error:
+        details = {"stage": "recommendation_reviewer", "error_type": type(error).__name__,
+                   "message": str(error), "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+                   "public_message": "The AI provider was temporarily unavailable during the final recommendation review. Saved research remains available for a safe resume."}
+        (run / "failure.json").write_text(json.dumps(details, indent=2), encoding="utf-8")
+        with (run / "diagnostics.log").open("a", encoding="utf-8") as log:
+            log.write(traceback.format_exc())
+        raise
     verified = reconcile_recommendation_with_worksheet(verified, evidence, review)
+    valuation = evidence.get("company_valuation") if isinstance(evidence.get("company_valuation"), dict) else {}
     calculations = evidence.get("worksheet_calculations", {})
     price = evidence.get("price", {}).get("value")
     middle = calculations.get("middle_case_per_share")
     recommendation_bounds = _recommendation_section(verified)
     stated_rating = _stated_rating(verified[recommendation_bounds[0]:recommendation_bounds[1]]) if recommendation_bounds else None
-    if middle is None or price is None:
+    if valuation.get("status") == "complete":
+        reconciliation = ("Worksheet valuation reconciliation: The original course worksheet remains a historical benchmark. "
+                          "The completed company-specific valuation, not this worksheet, controls the rating.")
+    elif middle is None or price is None:
         reconciliation = ("Worksheet valuation reconciliation: No completed owner-cash-flow valuation is available. "
                           "The report rating, if present, is not valuation-backed; a valuation-based rating remains insufficiently supported.")
     else:
@@ -231,8 +279,30 @@ def final_report(run: Path) -> Path:
                           "This worksheet result must be considered with the report rating; it does not by itself establish a Buy, Hold, or Sell rating.")
     if not stated_rating:
         reconciliation += " The report does not state a rating because the available evidence is insufficient."
+    if valuation.get("status") == "complete":
+        cases = valuation.get("scenarios", {})
+        stated_cases = "; ".join(
+            f"{name}: ${float(value['equity_value_per_share']):.2f} per share"
+            for name, value in cases.items() if isinstance(value, dict) and value.get("equity_value_per_share") is not None
+        )
+        details = str(valuation.get("method") or "company-specific valuation") + ". "
+        if isinstance(valuation.get("fcff"), (int, float)):
+            details += f"FCFF: ${float(valuation['fcff']) / 1_000_000_000:.3f}B. "
+        if isinstance(valuation.get("wacc"), (int, float)):
+            details += f"WACC: {float(valuation['wacc']) * 100:.2f}%. "
+        elif isinstance(valuation.get("cost_of_equity"), (int, float)):
+            details += f"CAPM cost of equity: {float(valuation['cost_of_equity']) * 100:.2f}%. "
+        details += f"Scenarios: {stated_cases}. "
+        if isinstance(valuation.get("reverse_dcf_five_year_fcff_growth"), (int, float)):
+            details += f"Reverse-DCF five-year FCFF growth implied by the observed price: {float(valuation['reverse_dcf_five_year_fcff_growth']) * 100:.2f}%."
+        else:
+            details += "The saved scenario assumptions and sensitivity output identify the model limits."
+        company_valuation = "## Company-specific valuation\n" + details
+    else:
+        limits = valuation.get("limitations", []) if isinstance(valuation, dict) else []
+        company_valuation = "## Company-specific valuation\nNot completed: " + ("; ".join(map(str, limits)) if limits else "required dated inputs are unavailable.")
     out = run / "final_report.md"
-    out.write_text("Filings read: " + "; ".join(names) + "\n\n" + verified + "\n\n## Worksheet valuation reconciliation\n" + reconciliation + "\n\n## Worksheet view\n" + worksheet, encoding="utf-8")
+    out.write_text("Filings read: " + "; ".join(names) + "\n\n" + verified + "\n\n## Worksheet valuation reconciliation\n" + reconciliation + "\n\n" + company_valuation + "\n\n## Worksheet view\n" + worksheet, encoding="utf-8")
     return out
 
 
@@ -244,6 +314,39 @@ def replay(source: Path) -> Path:
     final_report(target)
     subprocess.run([sys.executable, str(HOOK), str(target / "worksheet.md")], check=True)
     subprocess.run([sys.executable, str(REPORT_HOOK), str(target / "final_report.md")], check=True)
+    return target / "final_report.md"
+
+
+def resume(source: Path) -> Path:
+    """Copy a failed run and continue it only after evidence validation.
+
+    The source remains immutable.  A resumed folder retains the original
+    evidence and completed nodes, which makes its provenance reviewable.
+    """
+    source = source.resolve()
+    if not source.is_dir() or source.parent != RUNS.resolve():
+        raise RuntimeError("Resume requires a saved run directory under runs/.")
+    evidence_path = source / "evidence.json"
+    release_path = source / "filings" / "earnings_release.txt"
+    if not evidence_path.is_file() or not release_path.is_file():
+        raise RuntimeError("Resume refused: saved SEC evidence is incomplete.")
+    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+    ticker = str(evidence.get("ticker", "")).upper()
+    if not re.fullmatch(r"[A-Z]{1,6}", ticker):
+        raise RuntimeError("Resume refused: saved evidence has no valid ticker.")
+    if not desk.is_exhibit_99_1_document(release_path.read_text(encoding="utf-8", errors="replace")):
+        raise RuntimeError("Resume refused: the saved earnings-release document is not Exhibit 99.1. Start a fresh run.")
+    target = RUNS / f"{source.name}-resumed-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    shutil.copytree(source, target)
+    try:
+        subprocess.run([sys.executable, str(ROOT / "agent_team.py"), "--resume", str(target)], check=True, cwd=ROOT)
+        command = [sys.executable, str(WORKSHEET), str(target)]
+        subprocess.run(command, check=True, cwd=ROOT)
+        subprocess.run([sys.executable, str(HOOK), str(target / "worksheet.md")], check=True, cwd=ROOT)
+        report = final_report(target)
+        subprocess.run([sys.executable, str(REPORT_HOOK), str(report)], check=True, cwd=ROOT)
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError("Resume stopped before verification. Saved evidence and completed stages remain available.") from error
     return target / "final_report.md"
 
 
@@ -259,11 +362,19 @@ def main() -> None:
     parser.add_argument("--earnings-release-url")
     parser.add_argument("--sec-acceptance-time")
     parser.add_argument("--replay", type=Path, metavar="RUN", help="Rebuild saved output without network access.")
+    parser.add_argument("--resume", type=Path, metavar="RUN", help="Resume a saved failed run without repeating SEC collection.")
     parser.add_argument("--offline-worksheet", action="store_true", help="Test-only: do not call the worksheet model.")
     args = parser.parse_args()
     if args.replay:
         start = time.monotonic(); print("order: replay → worksheet hook → final-report hook")
         print(replay(args.replay.resolve())); elapsed("replay", start); return
+    if args.resume:
+        start = time.monotonic(); print("order: validated resume → worksheet → verification hooks")
+        try:
+            print(resume(args.resume)); elapsed("resume", start); return
+        except Exception as error:
+            print(f"RESEARCH_FAILED: {error}", flush=True)
+            raise SystemExit(1) from None
     if not args.ticker: raise SystemExit("Provide TICKER or screen.")
     if args.ticker.lower() == "screen":
         try:
@@ -277,10 +388,10 @@ def main() -> None:
     if saved:
         evidence = json.loads((saved / "evidence.json").read_text(encoding="utf-8"))
         args.peers = args.peers or ",".join(evidence.get("peers", {}).keys())
-        if not args.market_file:
-            args.price = args.price if args.price is not None else evidence["price"]["value"]
-            args.price_date = args.price_date or evidence["price"]["date"]
-            args.price_source = args.price_source or evidence["price"]["source"]
+        # A saved close belongs to its original release-time information set.
+        # Never silently reuse it for a new run.  ``desk.py`` retrieves an
+        # authorized point-in-time close when neither a file nor a complete
+        # manual override is supplied.
     if args.market_file and any((args.price is not None, args.price_date, args.price_source)):
         raise SystemExit("Use either --market-file or --price, --price-date, and --price-source; not both.")
     if not args.market_file and any((args.price is not None, args.price_date, args.price_source)) and not all((args.price is not None, args.price_date, args.price_source)):

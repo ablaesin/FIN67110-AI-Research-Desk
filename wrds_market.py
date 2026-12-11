@@ -130,6 +130,48 @@ def latest_date(db: Any, table: str, column: str) -> date:
     return as_date(value)
 
 
+def compustat_price_beta(db: Any, ticker: str, cutoff: date) -> dict[str, Any]:
+    """Calculate a current, matched monthly *price-return* beta.
+
+    Compustat's daily security table supplies current closes and the S&P 500
+    index table supplies the matching price index.  We deliberately use price
+    returns on both sides.  That avoids silently mixing a security total-return
+    series with a price-only index when a security lacks ``trfd``.
+    """
+    # Need 61 month-end levels to form 60 returns.  Start one additional
+    # calendar month early so a partial cutoff month cannot remove the first
+    # completed observation.
+    start = cutoff.replace(year=cutoff.year - 5) - timedelta(days=32)
+    query = f"""
+      WITH security_month AS (
+        SELECT datadate, prccd, date_trunc('month', datadate)::date AS month_end,
+               row_number() OVER (PARTITION BY date_trunc('month', datadate) ORDER BY datadate DESC) AS rn
+        FROM {COMPUSTAT_DAILY_TABLE}
+        WHERE tic = %(ticker)s AND datadate > %(start)s AND datadate <= %(cutoff)s AND prccd IS NOT NULL
+      ), index_month AS (
+        SELECT datadate, prccd, date_trunc('month', datadate)::date AS month_end,
+               row_number() OVER (PARTITION BY date_trunc('month', datadate) ORDER BY datadate DESC) AS rn
+        FROM comp.idx_daily
+        WHERE gvkeyx = '000003' AND datadate > %(start)s AND datadate <= %(cutoff)s AND prccd IS NOT NULL
+      )
+      SELECT s.month_end, s.prccd AS company_close, i.prccd AS index_close
+      FROM security_month s JOIN index_month i ON s.month_end = i.month_end
+      WHERE s.rn = 1 AND i.rn = 1 ORDER BY s.month_end
+    """
+    rows = db.raw_sql(query, params={"ticker": ticker, "start": start, "cutoff": cutoff})
+    if len(rows) < LOOKBACK_MONTHS + 1:
+        raise WRDSMarketError(f"Compustat has {max(0, len(rows) - 1)} matched monthly price returns for {ticker}; 60 are required for beta.")
+    rows = rows.iloc[-(LOOKBACK_MONTHS + 1):]
+    company = [float(rows.iloc[n].company_close) / float(rows.iloc[n - 1].company_close) - 1 for n in range(1, len(rows))]
+    benchmark = [float(rows.iloc[n].index_close) / float(rows.iloc[n - 1].index_close) - 1 for n in range(1, len(rows))]
+    beta, r_squared = ols_beta(company, benchmark)
+    return {"value": beta, "benchmark": "S&P 500 Composite price index (Compustat gvkeyx 000003)",
+            "company_return": "Compustat matched monthly close-to-close price return", "observations": len(company),
+            "r_squared": r_squared, "start": as_date(rows.iloc[0].month_end).isoformat(),
+            "end": as_date(rows.iloc[-1].month_end).isoformat(), "stale_at_release": False,
+            "method": "OLS slope of 60 matched monthly price returns; no dividend adjustment on either series"}
+
+
 def fetch(ticker: str, release_timestamp: str, *, beta_only: bool = False) -> dict[str, Any]:
     """Fetch only the selected close, 20-session liquidity, and beta summary."""
     ticker = ticker.upper().strip()
@@ -153,12 +195,20 @@ def fetch(ticker: str, release_timestamp: str, *, beta_only: bool = False) -> di
         selected_day: date | None = None
         dollars: list[float] = []
         if not beta_only:
-            # Select the one current Compustat primary issue at the cutoff.
-            # Refuse ambiguity rather than combining several listed classes.
+            # Select the issue with the last usable regular-session observation
+            # on or before the release cutoff.  A release can occur on a market
+            # holiday or after a missing Compustat session, so requiring an
+            # exact calendar-date row would incorrectly reject a valid prior
+            # close.  Still refuse several issues on that same latest session.
             issues = db.raw_sql(
-                f"""SELECT DISTINCT gvkey, iid FROM {COMPUSTAT_DAILY_TABLE}
-                    WHERE upper(tic) = %(ticker)s AND datadate = %(cutoff)s
-                      AND prccd IS NOT NULL AND cshtrd IS NOT NULL""",
+                f"""WITH eligible AS (
+                        SELECT gvkey, iid, datadate
+                        FROM {COMPUSTAT_DAILY_TABLE}
+                        WHERE tic = %(ticker)s AND datadate <= %(cutoff)s
+                          AND prccd IS NOT NULL AND cshtrd IS NOT NULL
+                    ), latest AS (SELECT MAX(datadate) AS datadate FROM eligible)
+                    SELECT DISTINCT e.gvkey, e.iid, e.datadate
+                    FROM eligible e JOIN latest l ON e.datadate = l.datadate""",
                 params={"ticker": ticker, "cutoff": close_cutoff},
             )
             if len(issues) != 1:
@@ -176,8 +226,6 @@ def fetch(ticker: str, release_timestamp: str, *, beta_only: bool = False) -> di
                 raise WRDSMarketError(f"Compustat has fewer than {LOOKBACK_SESSIONS} usable daily closes and volumes for {ticker} before the release.")
             selected = daily.iloc[0]
             selected_day = as_date(selected["datadate"])
-            if selected_day != close_cutoff:
-                raise WRDSMarketError(f"Compustat has no regular-session close for {ticker} on the required cutoff date {close_cutoff.isoformat()}.")
             dollars = [abs(float(row.prccd)) * float(row.cshtrd) for row in daily.itertuples(index=False)]
         beta_end = min(last_completed_month(close_cutoff), monthly_latest, index_latest)
         returns = db.raw_sql(
@@ -194,14 +242,18 @@ def fetch(ticker: str, release_timestamp: str, *, beta_only: bool = False) -> di
         returns = returns.sort_values("mthcaldt")
         beta, r_squared = ols_beta(list(map(float, returns["mthret"])), list(map(float, returns["vwretd"])))
         start, end = returns.iloc[0]["mthcaldt"], returns.iloc[-1]["mthcaldt"]
-        result: dict[str, Any] = {
-            "provider": "WRDS CRSP",
-            "permno": permno,
-            "beta": {"value": beta, "benchmark": "CRSP value-weighted market index including distributions (vwretd)",
+        historical_beta = {
+                     "value": beta, "benchmark": "CRSP value-weighted market index including distributions (vwretd)",
                      "company_return": "CRSP monthly total return (mthret)", "observations": len(returns), "r_squared": r_squared,
                      "start": as_date(start).isoformat(), "end": as_date(end).isoformat(),
                      "stale_at_release": beta_end < last_completed_month(close_cutoff),
-                     "method": "OLS slope of matched monthly total returns; covariance(company, benchmark) / variance(benchmark)"},
+                     "method": "OLS slope of matched monthly total returns; covariance(company, benchmark) / variance(benchmark)"}
+        current_beta = compustat_price_beta(db, ticker, last_completed_month(close_cutoff))
+        result: dict[str, Any] = {
+            "provider": "WRDS CRSP",
+            "permno": permno,
+            "beta": current_beta,
+            "historical_crsp_beta": historical_beta,
             "coverage": {"compustat_daily_latest": compustat_daily_latest.isoformat(), "crsp_monthly_latest": monthly_latest.isoformat(), "crsp_index_latest": index_latest.isoformat()},
         }
         if selected is not None and daily is not None and selected_day is not None:
